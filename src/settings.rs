@@ -80,6 +80,8 @@ impl Theme {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default)]
+    pub programs: Vec<crate::external::Program>,
     pub ui_scale: f32,
     #[serde(default = "default_use_recycle_bin")]
     pub use_recycle_bin: bool,
@@ -102,6 +104,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            programs: vec![],
             ui_scale: 1.0,
             use_recycle_bin: true,
             show_hidden_files: false,
@@ -171,6 +174,7 @@ mod tests {
     #[test]
     fn settings_round_trip_serializes_all_persistent_fields() {
         let settings = Settings {
+            programs: vec![],
             ui_scale: 1.4,
             use_recycle_bin: false,
             show_hidden_files: true,
@@ -212,6 +216,7 @@ mod tests {
     #[test]
     fn sanitize_clamps_scale_and_deduplicates_favourites() {
         let settings = Settings {
+            programs: vec![],
             ui_scale: 99.0,
             use_recycle_bin: true,
             show_hidden_files: false,

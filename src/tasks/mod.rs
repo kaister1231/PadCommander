@@ -20,6 +20,7 @@ pub type TaskId = u64;
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskKind {
+    External,
     Copy,
     Move,
     Delete,
@@ -33,6 +34,7 @@ pub enum TaskKind {
 impl TaskKind {
     pub fn label(self) -> &'static str {
         match self {
+            TaskKind::External => "外部程序",
             TaskKind::Copy => "Copy",
             TaskKind::Move => "Move",
             TaskKind::Delete => "Delete",

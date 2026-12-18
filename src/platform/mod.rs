@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
+pub mod shell_menu;
+#[cfg(windows)]
 mod windows;
 
 #[cfg(target_os = "linux")]

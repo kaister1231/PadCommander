@@ -51,6 +51,8 @@ pub enum CommanderAction {
     AdjustFocusedSettingRight,
     ToggleUseRecycleBin,
     ToggleShowHiddenFiles,
+    External(crate::external::Operation),
+    EditProgram(usize),
     OpenCommandPalette,
     OpenSettings,
     ToggleInputHelp,
@@ -93,6 +95,7 @@ pub enum TextInputPurpose {
     ArchivePassword,
     ShortcutName,
     FtpPassword,
+    Program(usize),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -31,6 +31,10 @@ impl PadCommanderApp {
     }
 
     fn handle_action(&mut self, ctx: &egui::Context, action: CommanderAction) {
+        #[cfg(windows)]
+        if crate::platform::shell_menu::route(&action) {
+            return;
+        }
         let result = self.state.dispatch_action(action);
 
         if result.quit_requested {

@@ -210,7 +210,7 @@ pub fn create_shortcut(
         .map_err(|error| format!("Cannot save shortcut {}: {error}", shortcut_path.display()))
 }
 
-fn wide_null(path: &std::path::Path) -> Vec<u16> {
+pub(super) fn wide_null(path: &std::path::Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
     path.as_os_str().encode_wide().chain([0]).collect()
@@ -234,4 +234,119 @@ pub fn get_disk_free_space(path: &std::path::Path) -> Option<u64> {
     };
 
     if result != 0 { Some(free_bytes) } else { None }
+}
+
+use crate::{
+    external::{Operation, Program, launch},
+    tasks::{ProgressSnapshot, TaskReporter},
+};
+use std::{path::Path, process::Command};
+
+pub fn run_builtin(
+    op: Operation,
+    paths: &[PathBuf],
+    other: &Path,
+    reporter: &TaskReporter,
+) -> Result<(), String> {
+    if op == Operation::ShellMenu {
+        return super::shell_menu::show(paths).map_err(|e| format!("无法打开 Windows 菜单：{e}"));
+    }
+    let executable = if op == Operation::Notepad {
+        PathBuf::from(env::var_os("SystemRoot").ok_or("找不到系统目录")?)
+            .join("System32/notepad.exe")
+    } else {
+        ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+            .iter()
+            .filter_map(env::var_os)
+            .map(|base| PathBuf::from(base).join("WinRAR/WinRAR.exe"))
+            .find(|p| p.is_file())
+            .ok_or("未找到 WinRAR，请安装到默认目录或添加自定义程序")?
+    };
+    if matches!(op, Operation::Notepad | Operation::Open) {
+        let program = Program {
+            name: op.label(),
+            executable,
+            arguments: vec![],
+            extensions: vec![],
+        };
+        for path in paths {
+            launch(&program, std::slice::from_ref(path))?;
+        }
+        return Ok(());
+    }
+    let first = paths.first().ok_or("未选择文件")?;
+    let source = first.parent().ok_or("源目录无效")?;
+    if op == Operation::Compress {
+        let mut name = first.file_name().ok_or("无效文件名")?.to_owned();
+        name.push(".rar");
+        let destination = source.join(name);
+        if destination.exists() {
+            return Err(format!("目标已存在：{}", destination.display()));
+        }
+        // WinRAR 'a' updates existing archives. Publish a newly built archive without replacing anything.
+        let staging = tempfile::tempdir_in(source).map_err(|e| e.to_string())?;
+        let archive = staging.path().join("output.rar");
+        reporter.progress(ProgressSnapshot {
+            current_file: Some(destination.display().to_string()),
+            total_items: Some(paths.len() as u64),
+            ..Default::default()
+        });
+        run_rar(
+            Command::new(executable)
+                .args(["a", "-cfg-", "-ep1", "--"])
+                .arg(&archive)
+                .args(paths),
+        )?;
+        // MoveFileW fails atomically if another process has created the destination.
+        // SAFETY: Both UTF-16 buffers are NUL-terminated and live through the call.
+        let moved = unsafe {
+            windows_sys::Win32::Storage::FileSystem::MoveFileW(
+                wide_null(&archive).as_ptr(),
+                wide_null(&destination).as_ptr(),
+            )
+        };
+        if moved == 0 {
+            return Err(format!(
+                "无法保存压缩包：{}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        return Ok(());
+    }
+    for (index, path) in paths.iter().enumerate() {
+        let mut destination = match op {
+            Operation::ExtractHere => source.to_owned(),
+            Operation::ExtractOther if other.is_dir() => other.to_owned(),
+            Operation::ExtractFolder => path.with_extension(""),
+            _ => return Err("解压目录不可用".into()),
+        };
+        if !destination.is_absolute() {
+            return Err("只支持本地目录".into());
+        }
+        destination.push("");
+        reporter.progress(ProgressSnapshot {
+            current_file: Some(path.display().to_string()),
+            items_done: index as u64,
+            total_items: Some(paths.len() as u64),
+            ..Default::default()
+        });
+        run_rar(
+            Command::new(&executable)
+                .args(["x", "-cfg-", "-o-", "--"])
+                .arg(path)
+                .arg(destination),
+        )?;
+    }
+    Ok(())
+}
+
+fn run_rar(command: &mut Command) -> Result<(), String> {
+    let status = command
+        .status()
+        .map_err(|e| format!("无法启动 WinRAR：{e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("WinRAR 操作未完成：{status}"))
+    }
 }

@@ -259,25 +259,32 @@ fn render_command_sheet(
                     });
                     ui.add_space(8.0);
 
-                    let mut current_group = None;
-                    for (index, entry) in menu.entries.iter().enumerate() {
-                        let group = command_group(&entry.action);
-                        if current_group != Some(group) {
-                            ui.add_space(8.0);
-                            ui.label(
-                                egui::RichText::new(group)
-                                    .font(theme::bold(10.5))
-                                    .color(tc.faint),
-                            );
-                            current_group = Some(group);
-                        }
-                        let focused = index == menu.focused_index;
-                        let note = command_note(&entry.action, state, marked.count);
-                        if command_row(ui, entry, other_name, note, focused, tc).clicked() {
-                            actions.push(entry.action.clone());
-                        }
-                    }
-
+                    egui::ScrollArea::vertical()
+                        .max_height((screen_rect.height() - 180.).max(100.))
+                        .show(ui, |ui| {
+                            let mut current_group = None;
+                            for (index, entry) in menu.entries.iter().enumerate() {
+                                let group = command_group(&entry.action);
+                                if current_group != Some(group) {
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        egui::RichText::new(group)
+                                            .font(theme::bold(10.5))
+                                            .color(tc.faint),
+                                    );
+                                    current_group = Some(group);
+                                }
+                                let focused = index == menu.focused_index;
+                                let note = command_note(&entry.action, state, marked.count);
+                                let row = command_row(ui, entry, other_name, note, focused, tc);
+                                if focused {
+                                    row.scroll_to_me(None);
+                                }
+                                if row.clicked() {
+                                    actions.push(entry.action.clone());
+                                }
+                            }
+                        });
                     // Pin the button hints to the bottom of the sheet.
                     let used = ui.min_rect().height();
                     let target = screen_rect.height() - 36.0 - 48.0;
@@ -406,6 +413,8 @@ fn command_group(action: &CommanderAction) -> &'static str {
         | CommanderAction::CreateShortcutInOtherPane => "TRANSFER",
         CommanderAction::CompressToOtherPane | CommanderAction::DecompressToOtherPane => "ARCHIVE",
         CommanderAction::ConnectFtp | CommanderAction::DisconnectFtp => "REMOTE",
+        CommanderAction::External(_) => "外部程序",
+        CommanderAction::EditProgram(_) => "程序配置",
         CommanderAction::Delete => "REMOVE",
         _ => "ORGANIZE",
     }

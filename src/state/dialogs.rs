@@ -350,13 +350,16 @@ impl CommandMenuState {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandMenuEntry {
-    pub label: &'static str,
+    pub label: String,
     pub action: CommanderAction,
 }
 
 impl CommandMenuEntry {
-    fn new(label: &'static str, action: CommanderAction) -> Self {
-        Self { label, action }
+    pub(crate) fn new(label: impl Into<String>, action: CommanderAction) -> Self {
+        Self {
+            label: label.into(),
+            action,
+        }
     }
 }
 

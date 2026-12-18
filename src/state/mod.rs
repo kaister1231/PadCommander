@@ -379,15 +379,67 @@ impl AppState {
                     self.toggle_show_hidden_files();
                 }
             }
+            CommanderAction::EditProgram(index) => {
+                let value = self
+                    .settings
+                    .programs
+                    .get(index)
+                    .map(crate::external::Program::editor_value)
+                    .unwrap_or_else(|| "|||".into());
+                self.begin_text_input(TextInputPurpose::Program(index), value);
+            }
+            CommanderAction::External(operation) => {
+                let sources = self.active_operation_sources();
+                let other = self.inactive_pane_side();
+                let target = PathBuf::from(&self.pane(other).current_location);
+                let programs = &self.settings.programs;
+                if !crate::external::available(&sources, &target, programs)
+                    .iter()
+                    .any(|entry| entry.action == CommanderAction::External(operation.clone()))
+                {
+                    self.dialog = DialogState::None;
+                    self.status = "操作不可用，请检查本地选择和目标目录".into();
+                    return DispatchResult::default();
+                }
+                let id = self.task_manager.spawn_threaded(
+                    TaskKind::External,
+                    operation.label(),
+                    false,
+                    move |reporter| crate::external::run(operation, sources, target, reporter),
+                );
+                self.transfer_task_panes
+                    .insert(id, vec![self.active_pane, other]);
+                self.dialog = DialogState::OperationProgress(id);
+            }
             CommanderAction::OpenCommandPalette => {
                 if matches!(self.dialog, DialogState::Favourites(_)) {
                     self.add_active_location_to_favourites();
                 } else {
-                    self.dialog = DialogState::CommandMenu(CommandMenuState::new(
+                    let mut menu = CommandMenuState::new(
                         self.can_create_shortcut_in_other_pane(),
                         self.ftp_sessions.is_empty(),
                         self.ftp_sessions.contains_key(&self.active_pane),
+                    );
+                    if !self.active_pane_is_on_server() {
+                        let other =
+                            Path::new(&self.pane(self.inactive_pane_side()).current_location);
+                        menu.entries.extend(crate::external::available(
+                            &self.active_operation_sources(),
+                            other,
+                            &self.settings.programs,
+                        ));
+                    }
+                    for (index, program) in self.settings.programs.iter().enumerate() {
+                        menu.entries.push(CommandMenuEntry::new(
+                            format!("编辑 · {}", program.name),
+                            CommanderAction::EditProgram(index),
+                        ));
+                    }
+                    menu.entries.push(CommandMenuEntry::new(
+                        "添加外部程序",
+                        CommanderAction::EditProgram(self.settings.programs.len()),
                     ));
+                    self.dialog = DialogState::CommandMenu(menu);
                     self.status = "Command menu opened.".to_owned();
                 }
             }
@@ -960,6 +1012,22 @@ impl AppState {
                     return;
                 };
                 self.start_archive_decompression(request, Some(value));
+                return;
+            }
+            TextInputPurpose::Program(index) => {
+                match crate::external::Program::parse(&value) {
+                    Ok(program) if index == self.settings.programs.len() => {
+                        self.settings.programs.push(program)
+                    }
+                    Ok(program) if index < self.settings.programs.len() => {
+                        self.settings.programs[index] = program
+                    }
+                    _ => {
+                        self.status = "程序配置无效".into();
+                        return;
+                    }
+                }
+                self.persist_settings("已保存外部程序");
                 return;
             }
             TextInputPurpose::ShortcutName => {

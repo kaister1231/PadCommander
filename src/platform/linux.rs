@@ -88,3 +88,12 @@ pub fn get_disk_free_space(path: &Path) -> Option<u64> {
     let stats = unsafe { stats.assume_init() };
     Some(stats.f_bavail.saturating_mul(stats.f_frsize))
 }
+
+pub fn run_builtin(
+    _: crate::external::Operation,
+    _: &[PathBuf],
+    _: &std::path::Path,
+    _: &crate::tasks::TaskReporter,
+) -> Result<(), String> {
+    Err("此操作仅支持 Windows".into())
+}

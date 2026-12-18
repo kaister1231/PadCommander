@@ -255,6 +255,7 @@ pub enum TextInputOutcome {
 impl TextInputPurpose {
     pub fn title(self) -> &'static str {
         match self {
+            TextInputPurpose::Program(_) => "名称|程序绝对路径|扩展名|参数…",
             TextInputPurpose::CreateFolder => "Create Folder",
             TextInputPurpose::CreateFile => "Create File",
             TextInputPurpose::CreateTextFile => "Create Text File",
@@ -419,6 +420,8 @@ const SYMBOL_KEYS: &[&[OnScreenKey]] = &[
         OnScreenKey::Text("!"),
         OnScreenKey::Text("&"),
         OnScreenKey::Text(";"),
+        OnScreenKey::Text("|"),
+        OnScreenKey::Text("*"),
         OnScreenKey::Clear,
     ],
     LOWERCASE_KEYS[3],
@@ -426,6 +429,9 @@ const SYMBOL_KEYS: &[&[OnScreenKey]] = &[
 
 fn validate_text_input(purpose: TextInputPurpose, value: &str) -> Option<String> {
     let trimmed = value.trim();
+    if matches!(purpose, TextInputPurpose::Program(_)) {
+        return crate::external::Program::parse(trimmed).err();
+    }
     if trimmed.is_empty() {
         return Some("Name cannot be empty.".to_owned());
     }

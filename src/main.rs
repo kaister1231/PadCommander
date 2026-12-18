@@ -3,6 +3,7 @@
 mod action;
 mod app;
 mod archive;
+mod external;
 mod fs;
 mod ftp;
 mod input;

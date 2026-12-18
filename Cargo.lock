@@ -2895,6 +2895,7 @@ dependencies = [
  "serde",
  "serde_json",
  "suppaftp",
+ "tempfile",
  "trash",
  "unarc-rs",
  "webpki-roots",
