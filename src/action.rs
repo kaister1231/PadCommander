@@ -14,6 +14,7 @@ pub enum CommanderAction {
     MoveSelectionEnd,
     OpenSelected,
     GoBack,
+    GoForward,
     GoParent,
     SetPaneScrollOffset { pane: PaneSide, offset: i32 },
     Refresh,

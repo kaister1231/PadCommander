@@ -1,5 +1,5 @@
 use eframe::egui;
-use gilrs::{Button, EventType, GamepadId, Gilrs};
+use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use std::time::{Duration, Instant};
 
 use crate::{
@@ -265,6 +265,8 @@ impl KeyboardInputManager {
 
 pub struct GamepadInputManager {
     gilrs: Option<Gilrs>,
+    back: BackGesture,
+    stick: Option<Button>,
     active_gamepad: Option<GamepadId>,
     controller_type: ControllerType,
     dpad_up_held: bool,
@@ -282,6 +284,8 @@ impl GamepadInputManager {
         Self {
             gilrs: Gilrs::new().ok(),
             active_gamepad: None,
+            back: BackGesture::default(),
+            stick: None,
             controller_type: ControllerType::default(),
             dpad_up_held: false,
             dpad_down_held: false,
@@ -312,11 +316,29 @@ impl GamepadInputManager {
             Vec::new()
         };
 
+        let browsing = matches!(
+            action_for_button(Button::East, context),
+            Some(CommanderAction::GoBack)
+        );
+        if !browsing {
+            self.back = BackGesture::default();
+        }
         for event in events {
+            if self.active_gamepad != Some(event.id) {
+                self.back = BackGesture::default();
+            }
             self.active_gamepad = Some(event.id);
 
             match event.event {
                 EventType::ButtonPressed(button, _) => {
+                    if button == Button::East && browsing {
+                        let rt = self
+                            .gilrs
+                            .as_ref()
+                            .is_some_and(|g| g.gamepad(event.id).is_pressed(Button::RightTrigger2));
+                        actions.extend(self.back.press(now, rt));
+                        continue;
+                    }
                     self.set_dpad_hold(button, true);
                     let repeated_dpad = if context.text_input || context.settings {
                         matches!(
@@ -335,9 +357,13 @@ impl GamepadInputManager {
                     }
                 }
                 EventType::ButtonReleased(button, _) => {
+                    if button == Button::East {
+                        actions.extend(self.back.poll(now, true));
+                    }
                     self.set_dpad_hold(button, false);
                 }
                 EventType::Disconnected if self.active_gamepad == Some(event.id) => {
+                    self.back = BackGesture::default();
                     self.active_gamepad = None;
                     self.controller_type = ControllerType::default();
                     self.dpad_up_held = false;
@@ -357,56 +383,77 @@ impl GamepadInputManager {
             }
         }
 
+        actions.extend(self.back.poll(now, false));
+        let stick = self
+            .gilrs
+            .as_ref()
+            .zip(self.active_gamepad)
+            .and_then(|(g, id)| {
+                let pad = g.gamepad(id);
+                stick_direction(pad.value(Axis::LeftStickX), pad.value(Axis::LeftStickY))
+            });
+        if browsing && stick != self.stick {
+            match stick {
+                Some(Button::DPadLeft) => {
+                    actions.push(CommanderAction::ActivatePane(crate::state::PaneSide::Left))
+                }
+                Some(Button::DPadRight) => {
+                    actions.push(CommanderAction::ActivatePane(crate::state::PaneSide::Right))
+                }
+                _ => {}
+            }
+        }
+        self.stick = stick;
         if context.text_input {
             actions.extend(self.dpad_up.update(
-                self.dpad_up_held,
+                self.dpad_up_held || stick == Some(Button::DPadUp),
                 now,
                 CommanderAction::TextInput(TextInputAction::MoveKeyFocus(FocusDirection::Up)),
             ));
             actions.extend(self.dpad_down.update(
-                self.dpad_down_held,
+                self.dpad_down_held || stick == Some(Button::DPadDown),
                 now,
                 CommanderAction::TextInput(TextInputAction::MoveKeyFocus(FocusDirection::Down)),
             ));
             actions.extend(self.dpad_left.update(
-                self.dpad_left_held,
+                self.dpad_left_held || stick == Some(Button::DPadLeft),
                 now,
                 CommanderAction::TextInput(TextInputAction::MoveKeyFocus(FocusDirection::Left)),
             ));
             actions.extend(self.dpad_right.update(
-                self.dpad_right_held,
+                self.dpad_right_held || stick == Some(Button::DPadRight),
                 now,
                 CommanderAction::TextInput(TextInputAction::MoveKeyFocus(FocusDirection::Right)),
             ));
         } else if context.settings {
             actions.extend(self.dpad_left.update(
-                self.dpad_left_held,
+                self.dpad_left_held || stick == Some(Button::DPadLeft),
                 now,
                 CommanderAction::AdjustFocusedSettingLeft,
             ));
             actions.extend(self.dpad_right.update(
-                self.dpad_right_held,
+                self.dpad_right_held || stick == Some(Button::DPadRight),
                 now,
                 CommanderAction::AdjustFocusedSettingRight,
             ));
             actions.extend(self.dpad_up.update(
-                self.dpad_up_held,
+                self.dpad_up_held || stick == Some(Button::DPadUp),
                 now,
                 CommanderAction::MoveSelectionUp,
             ));
             actions.extend(self.dpad_down.update(
-                self.dpad_down_held,
+                self.dpad_down_held || stick == Some(Button::DPadDown),
                 now,
                 CommanderAction::MoveSelectionDown,
             ));
         } else if !context.input_help {
             actions.extend(self.dpad_up.update(
-                self.dpad_up_held,
+                self.dpad_up_held || stick == Some(Button::DPadUp),
                 now,
                 CommanderAction::MoveSelectionUp,
             ));
             actions.extend(self.dpad_down.update(
-                self.dpad_down_held,
+                self.dpad_down_held || stick == Some(Button::DPadDown),
                 now,
                 CommanderAction::MoveSelectionDown,
             ));
@@ -424,6 +471,44 @@ impl GamepadInputManager {
             _ => {}
         }
     }
+}
+
+#[derive(Default)]
+struct BackGesture(Option<Instant>);
+
+impl BackGesture {
+    fn press(&mut self, now: Instant, rt: bool) -> Option<CommanderAction> {
+        self.0 = (!rt).then_some(now);
+        rt.then_some(CommanderAction::GoForward)
+    }
+    fn poll(&mut self, now: Instant, released: bool) -> Option<CommanderAction> {
+        let held = now.duration_since(self.0?) >= Duration::from_millis(500);
+        if !released && !held {
+            return None;
+        }
+        self.0 = None;
+        Some(if held {
+            CommanderAction::GoParent
+        } else {
+            CommanderAction::GoBack
+        })
+    }
+}
+fn stick_direction(x: f32, y: f32) -> Option<Button> {
+    if x.abs().max(y.abs()) < 0.55 {
+        return None;
+    }
+    Some(if x.abs() > y.abs() {
+        if x > 0. {
+            Button::DPadRight
+        } else {
+            Button::DPadLeft
+        }
+    } else if y > 0. {
+        Button::DPadUp
+    } else {
+        Button::DPadDown
+    })
 }
 
 fn action_for_button(button: Button, context: InputContext) -> Option<CommanderAction> {
@@ -530,5 +615,44 @@ impl RepeatState {
             }
             Some(_) => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn gestures_fire_once() {
+        let mut b = BackGesture::default();
+        let t = Instant::now();
+        let later = t + Duration::from_millis(501);
+        assert_eq!(b.press(t, false), None);
+        assert_eq!(b.poll(t, true), Some(CommanderAction::GoBack));
+        b.press(t, false);
+        assert_eq!(b.poll(later, false), Some(CommanderAction::GoParent));
+        assert_eq!(b.poll(later, true), None);
+        assert_eq!(b.press(t, true), Some(CommanderAction::GoForward));
+        assert_eq!(b.poll(later, true), None);
+        assert_eq!(
+            action_for_button(
+                Button::East,
+                InputContext {
+                    modal: true,
+                    ..Default::default()
+                }
+            ),
+            Some(CommanderAction::Cancel)
+        );
+    }
+    #[test]
+    fn stick_dead_zone_and_repeat() {
+        assert_eq!(stick_direction(0.4, -0.3), None);
+        assert_eq!(stick_direction(-0.6, 0.9), Some(Button::DPadUp));
+        let mut r = RepeatState::default();
+        let t = Instant::now();
+        let up = CommanderAction::MoveSelectionUp;
+        assert!(r.update(true, t, up.clone()).is_some());
+        assert!(r.update(true, t, up.clone()).is_none());
+        assert!(r.update(true, t + INITIAL_REPEAT_DELAY, up).is_some());
     }
 }

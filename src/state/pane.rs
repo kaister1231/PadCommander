@@ -14,6 +14,7 @@ pub struct PaneState {
     pub scroll_offset: f32,
     pub needs_scroll_to_selected: bool,
     pub cached_free_space: Option<u64>,
+    pub(super) forward_history: Vec<NavigationSnapshot>,
     pub(super) navigation_history: Vec<NavigationSnapshot>,
 }
 
@@ -30,6 +31,7 @@ impl PaneState {
             needs_scroll_to_selected: true,
             cached_free_space: None,
             navigation_history: Vec::new(),
+            forward_history: Vec::new(),
         }
     }
 

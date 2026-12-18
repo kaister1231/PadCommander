@@ -224,7 +224,28 @@ impl AppState {
                 self.go_back();
             }
             CommanderAction::GoParent => {
-                self.go_parent(self.active_pane);
+                if self.dialog == DialogState::None && !self.show_input_help {
+                    let side = self.active_pane;
+                    let parent = self.parent_of(side, &self.pane(side).current_location);
+                    self.push_navigation_history(side, &parent);
+                    self.go_parent(side);
+                }
+            }
+            CommanderAction::GoForward => {
+                if self.dialog == DialogState::None && !self.show_input_help {
+                    let side = self.active_pane;
+                    while let Some(next) = self.pane_mut(side).forward_history.pop() {
+                        if self.location_exists(side, &next.location) {
+                            let current = self.pane(side).navigation_snapshot();
+                            self.pane_mut(side).navigation_history.push(current);
+                            self.pane_mut(side).current_location = next.location.clone();
+                            self.remember_pane_location(side);
+                            self.refresh_pane(side);
+                            self.pane_mut(side).restore_snapshot_position(next);
+                            break;
+                        }
+                    }
+                }
             }
             CommanderAction::SetPaneScrollOffset { pane, offset } => {
                 let pane = self.pane_mut(pane);
@@ -1485,7 +1506,12 @@ impl AppState {
         } else if self.clear_active_error() {
             self.status = "Error dismissed.".to_owned();
         } else {
-            self.go_back_or_parent(self.active_pane);
+            let side = self.active_pane;
+            let current = self.pane(side).navigation_snapshot();
+            self.go_back_or_parent(side);
+            if self.pane(side).current_location != current.location {
+                self.pane_mut(side).forward_history.push(current);
+            }
         }
     }
 
@@ -1913,6 +1939,7 @@ impl AppState {
         }
 
         let snapshot = self.pane(side).navigation_snapshot();
+        self.pane_mut(side).forward_history.clear();
         self.pane_mut(side).navigation_history.push(snapshot);
     }
 
@@ -2146,6 +2173,7 @@ mod tests {
                 needs_scroll_to_selected: false,
                 cached_free_space: None,
                 navigation_history: Vec::new(),
+                forward_history: Vec::new(),
             },
             right_pane: PaneState {
                 current_location: fs::ROOTS_LOCATION.to_owned(),
@@ -2158,6 +2186,7 @@ mod tests {
                 needs_scroll_to_selected: false,
                 cached_free_space: None,
                 navigation_history: Vec::new(),
+                forward_history: Vec::new(),
             },
             active_pane: PaneSide::Left,
             status: String::new(),
@@ -2528,6 +2557,7 @@ mod tests {
             needs_scroll_to_selected: false,
             cached_free_space: None,
             navigation_history: Vec::new(),
+            forward_history: Vec::new(),
         };
 
         pane.entries = vec![test_entry("c"), test_entry("b")];
@@ -2553,6 +2583,7 @@ mod tests {
             needs_scroll_to_selected: false,
             cached_free_space: None,
             navigation_history: Vec::new(),
+            forward_history: Vec::new(),
         };
 
         pane.entries = vec![test_entry("replacement")];
@@ -2665,6 +2696,14 @@ mod tests {
         assert_eq!(state.left_pane.current_location, root.to_string_lossy());
         assert_eq!(state.left_pane.selected_index, alpha_index);
         assert_eq!(state.left_pane.scroll_offset, 96.0);
+        state.dispatch_action(CommanderAction::GoForward);
+        assert_eq!(
+            state.left_pane.current_location,
+            alpha_dir.to_string_lossy()
+        );
+        state.dispatch_action(CommanderAction::GoBack);
+        state.dispatch_action(CommanderAction::GoParent);
+        assert!(state.left_pane.forward_history.is_empty());
 
         std::fs::remove_dir_all(&root).expect("remove test dir");
     }
