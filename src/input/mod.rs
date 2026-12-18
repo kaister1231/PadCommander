@@ -20,6 +20,7 @@ pub struct InputContext {
     pub favourites: bool,
     pub servers: bool,
     pub modal: bool,
+    pub shell_menu: bool,
     pub input_help: bool,
 }
 
@@ -68,6 +69,13 @@ impl KeyboardInputManager {
         ctx.input(|input| {
             let mut actions = Vec::new();
 
+            // The native popup already receives keyboard input while it owns focus.
+            if context.shell_menu {
+                if input.key_pressed(egui::Key::Escape) {
+                    actions.push(CommanderAction::Cancel);
+                }
+                return actions;
+            }
             if context.text_input {
                 for event in &input.events {
                     if let egui::Event::Text(text) | egui::Event::Paste(text) = event
@@ -345,17 +353,18 @@ impl GamepadInputManager {
                         continue;
                     }
                     self.set_dpad_hold(button, true);
-                    let repeated_dpad = if context.text_input || context.settings {
-                        matches!(
-                            button,
-                            Button::DPadUp
-                                | Button::DPadDown
-                                | Button::DPadLeft
-                                | Button::DPadRight
-                        )
-                    } else {
-                        matches!(button, Button::DPadUp | Button::DPadDown)
-                    };
+                    let repeated_dpad =
+                        if context.text_input || context.settings || context.shell_menu {
+                            matches!(
+                                button,
+                                Button::DPadUp
+                                    | Button::DPadDown
+                                    | Button::DPadLeft
+                                    | Button::DPadRight
+                            )
+                        } else {
+                            matches!(button, Button::DPadUp | Button::DPadDown)
+                        };
 
                     if !repeated_dpad {
                         actions.extend(action_for_button(button, context));
@@ -452,6 +461,18 @@ impl GamepadInputManager {
                 CommanderAction::MoveSelectionDown,
             ));
         } else if !context.input_help {
+            if context.shell_menu {
+                actions.extend(self.dpad_left.update(
+                    self.dpad_left_held || stick == Some(Button::DPadLeft),
+                    now,
+                    CommanderAction::MenuLeft,
+                ));
+                actions.extend(self.dpad_right.update(
+                    self.dpad_right_held || stick == Some(Button::DPadRight),
+                    now,
+                    CommanderAction::MenuRight,
+                ));
+            }
             actions.extend(self.dpad_up.update(
                 self.dpad_up_held || stick == Some(Button::DPadUp),
                 now,
@@ -626,6 +647,66 @@ impl RepeatState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_loading_consumes_escape_but_does_not_replay_enter() {
+        let mut keyboard = KeyboardInputManager::default();
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        for key in [egui::Key::Enter, egui::Key::Escape] {
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            });
+        }
+        let context = InputContext {
+            shell_menu: true,
+            modal: true,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |_| {
+            assert_eq!(
+                keyboard.collect_actions(&ctx, Instant::now(), context),
+                [CommanderAction::Cancel]
+            );
+        });
+    }
+
+    #[test]
+    fn native_menu_routes_horizontal_repeat_and_cancel() {
+        let context = InputContext {
+            modal: true,
+            shell_menu: true,
+            ..Default::default()
+        };
+        let mut pad = GamepadInputManager::new();
+        pad.gilrs = None;
+        let now = Instant::now();
+        pad.set_dpad_hold(Button::DPadRight, true);
+        assert_eq!(pad.poll_actions(now, context), [CommanderAction::MenuRight]);
+        assert!(pad.poll_actions(now, context).is_empty());
+        assert_eq!(
+            pad.poll_actions(now + INITIAL_REPEAT_DELAY, context),
+            [CommanderAction::MenuRight]
+        );
+        pad.set_dpad_hold(Button::DPadRight, false);
+        pad.set_dpad_hold(Button::DPadLeft, true);
+        assert_eq!(
+            pad.poll_actions(now + INITIAL_REPEAT_DELAY, context),
+            [CommanderAction::MenuLeft]
+        );
+        assert_eq!(
+            action_for_button(Button::East, context),
+            Some(CommanderAction::Cancel)
+        );
+        assert_eq!(
+            action_for_button(Button::South, context),
+            Some(CommanderAction::OpenSelected)
+        );
+    }
+
     #[test]
     fn gestures_fire_once() {
         let mut b = BackGesture::default();

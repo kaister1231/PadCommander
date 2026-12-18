@@ -78,6 +78,8 @@ pub struct AppState {
     pub right_pane: PaneState,
     pub active_pane: PaneSide,
     pub status: String,
+    #[cfg(windows)]
+    pub shell_menu: Option<platform::shell_menu::Session>,
     pub dialog: DialogState,
     pub show_input_help: bool,
     pub local_file_system: LocalFileSystem,
@@ -156,6 +158,8 @@ impl AppState {
             ftp_sessions: BTreeMap::new(),
             ftp_events_tx,
             ftp_events_rx,
+            #[cfg(windows)]
+            shell_menu: None,
         };
 
         state.refresh_pane(PaneSide::Left);
@@ -168,6 +172,11 @@ impl AppState {
     }
 
     pub fn dispatch_action(&mut self, action: CommanderAction) -> DispatchResult {
+        #[cfg(windows)]
+        if let Some(menu) = &self.shell_menu {
+            menu.route(&action);
+            return DispatchResult::default();
+        }
         match action {
             CommanderAction::ActivatePane(side) => {
                 self.active_pane = side;
@@ -178,6 +187,7 @@ impl AppState {
                 self.pane_mut(pane).select_index(index);
                 self.status = format!("已选中{}栏", self.active_pane_label());
             }
+            CommanderAction::MenuLeft | CommanderAction::MenuRight => {}
             CommanderAction::SwitchPane => {
                 if matches!(self.dialog, DialogState::None) {
                     self.switch_active_pane();
@@ -411,6 +421,25 @@ impl AppState {
                 {
                     self.dialog = DialogState::None;
                     self.status = "操作不可用，请检查本地选择和目标目录".into();
+                    return DispatchResult::default();
+                }
+                #[cfg(windows)]
+                if operation == crate::external::Operation::ShellMenu {
+                    let paths = sources
+                        .into_iter()
+                        .map(|item| PathBuf::from(item.virtual_path))
+                        .collect();
+                    self.dialog = DialogState::None;
+                    match platform::shell_menu::Session::open(paths) {
+                        Ok(session) => {
+                            self.shell_menu = Some(session);
+                            self.dialog = DialogState::Message {
+                                title: "Windows 右键菜单".into(),
+                                message: "左右进退子菜单 · B / Esc 取消".into(),
+                            };
+                        }
+                        Err(error) => self.status = error,
+                    }
                     return DispatchResult::default();
                 }
                 let id = self.task_manager.spawn_threaded(
@@ -2335,6 +2364,8 @@ mod tests {
             ftp_sessions: BTreeMap::new(),
             ftp_events_tx,
             ftp_events_rx,
+            #[cfg(windows)]
+            shell_menu: None,
         }
     }
 

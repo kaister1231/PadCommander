@@ -31,10 +31,6 @@ impl PadCommanderApp {
     }
 
     fn handle_action(&mut self, ctx: &egui::Context, action: CommanderAction) {
-        #[cfg(windows)]
-        if crate::platform::shell_menu::route(&action) {
-            return;
-        }
         let result = self.state.dispatch_action(action);
 
         if result.quit_requested {
@@ -53,6 +49,10 @@ impl eframe::App for PadCommanderApp {
         let actions = self.input_manager.collect_actions(
             &ctx,
             input::InputContext {
+                #[cfg(windows)]
+                shell_menu: self.state.shell_menu.is_some(),
+                #[cfg(not(windows))]
+                shell_menu: false,
                 text_input: self.state.text_dialog_is_open(),
                 settings: self.state.settings_dialog_is_open(),
                 favourites: self.state.favourites_dialog_is_open(),
@@ -77,6 +77,18 @@ impl eframe::App for PadCommanderApp {
             self.handle_action(&ctx, action);
         }
 
+        // Drain the final frame of menu input before returning focus to the file list.
+        #[cfg(windows)]
+        if let Some(menu) = &self.state.shell_menu
+            && let Some((status, refresh)) = menu.poll()
+        {
+            self.state.shell_menu = None;
+            self.state.dialog = crate::state::DialogState::None;
+            if refresh {
+                self.state.dispatch_action(CommanderAction::Refresh);
+            }
+            self.state.status = status;
+        }
         ctx.request_repaint_after(input::GAMEPAD_POLL_INTERVAL);
     }
 }

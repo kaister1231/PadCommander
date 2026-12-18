@@ -249,7 +249,7 @@ pub fn run_builtin(
     reporter: &TaskReporter,
 ) -> Result<(), String> {
     if op == Operation::ShellMenu {
-        return super::shell_menu::show(paths).map_err(|e| format!("无法打开 Windows 菜单：{e}"));
+        return Err("请从操作菜单打开 Windows 菜单".into());
     }
     let executable = if op == Operation::Notepad {
         PathBuf::from(env::var_os("SystemRoot").ok_or("找不到系统目录")?)

@@ -1,5 +1,7 @@
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(windows, test))]
+mod menu_session;
 #[cfg(windows)]
 pub mod shell_menu;
 #[cfg(windows)]

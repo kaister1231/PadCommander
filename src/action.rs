@@ -6,6 +6,8 @@ pub enum CommanderAction {
     ActivatePane(PaneSide),
     SelectEntry { pane: PaneSide, index: usize },
     SwitchPane,
+    MenuLeft,
+    MenuRight,
     MoveSelectionUp,
     MoveSelectionDown,
     MoveSelectionPageUp,

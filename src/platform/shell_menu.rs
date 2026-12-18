@@ -1,42 +1,195 @@
+use super::menu_session::Gate;
 use crate::action::CommanderAction;
 use std::{
+    cell::Cell,
     path::PathBuf,
-    sync::atomic::{AtomicPtr, Ordering},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::Instant,
 };
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINT, WPARAM},
+        Foundation::{E_FAIL, HWND, LPARAM, LRESULT, RECT, WPARAM},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
         UI::{
+            Input::KeyboardAndMouse::GetActiveWindow,
             Shell::{
-                BHID_SFUIObject, CMINVOKECOMMANDINFO, Common::ITEMIDLIST, IContextMenu,
-                SHCreateShellItemArrayFromIDLists, SHParseDisplayName,
+                BHID_SFUIObject, CMINVOKECOMMANDINFO, Common::ITEMIDLIST, DefSubclassProc,
+                IContextMenu, IContextMenu2, IContextMenu3, RemoveWindowSubclass,
+                SHCreateShellItemArrayFromIDLists, SHParseDisplayName, SetWindowSubclass,
             },
             WindowsAndMessaging::*,
         },
     },
-    core::{PCSTR, PCWSTR, Result, w},
+    core::{Error, Interface, PCSTR, PCWSTR, Result, w},
 };
 
-static OWNER: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+// Never accumulate blocked extension threads or retry an in-flight command.
+static BUSY: AtomicBool = AtomicBool::new(false);
 
-pub fn route(action: &CommanderAction) -> bool {
-    let owner = OWNER.load(Ordering::Acquire);
-    if owner.is_null() {
-        return false;
+struct Worker;
+impl Drop for Worker {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::Release);
     }
-    let key = match action {
-        CommanderAction::MoveSelectionUp => 0x26,
-        CommanderAction::MoveSelectionDown => 0x28,
-        CommanderAction::Confirm | CommanderAction::OpenSelected => 0x0d,
-        CommanderAction::Cancel | CommanderAction::GoBack => 0x1b,
-        _ => return true,
-    };
-    // Only send menu navigation to the temporary owner, never to unrelated foreground windows.
+}
+
+struct Shared {
+    main: usize,
+    owner: AtomicUsize,
+    gate: Mutex<Gate>,
+}
+
+impl Shared {
+    fn gate(&self) -> MutexGuard<'_, Gate> {
+        self.gate.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn restore(&self) {
+        let owner = self.owner.load(Ordering::Acquire);
+        // Never steal focus from an app the user switched to or a launched command.
+        unsafe {
+            if owner != 0 && GetForegroundWindow().0 as usize == owner {
+                let _ = SetForegroundWindow(HWND(self.main as _));
+            }
+        }
+    }
+}
+
+pub struct Session {
+    shared: Arc<Shared>,
+    result: mpsc::Receiver<Result<bool>>,
+}
+
+impl Session {
+    pub fn open(paths: Vec<PathBuf>) -> std::result::Result<Self, String> {
+        // Called on the eframe thread before handing the selection to a fresh STA.
+        let main = unsafe { GetActiveWindow() };
+        if main.is_invalid() || unsafe { GetForegroundWindow() } != main {
+            return Err("请先激活文件窗口".into());
+        }
+        if BUSY.swap(true, Ordering::AcqRel) {
+            return Err("上次 Windows 菜单扩展仍在处理中".into());
+        }
+        let worker = Worker;
+        let shared = Arc::new(Shared {
+            main: main.0 as usize,
+            owner: AtomicUsize::new(0),
+            gate: Mutex::new(Gate::new(Instant::now())),
+        });
+        let (tx, result) = mpsc::channel();
+        let session = Self {
+            shared: shared.clone(),
+            result,
+        };
+        std::thread::Builder::new()
+            .name("shell-menu".into())
+            .spawn(move || {
+                let _worker = worker;
+                let _ = tx.send(show(&paths, &shared));
+            })
+            .map_err(|e| format!("无法启动 Windows 菜单：{e}"))?;
+        Ok(session)
+    }
+
+    pub fn route(&self, action: &CommanderAction) {
+        self.shared.gate().route(action, Instant::now());
+    }
+
+    pub fn poll(&self) -> Option<(String, bool)> {
+        use mpsc::TryRecvError;
+        match self.result.try_recv() {
+            Ok(Ok(true)) => return Some(("Windows 命令已提交".into(), true)),
+            Ok(Ok(false)) => return Some(("已关闭 Windows 菜单".into(), false)),
+            Ok(Err(e)) => return Some((format!("Windows 菜单失败：{e}"), false)),
+            Err(TryRecvError::Disconnected) => return Some(("Windows 菜单已退出".into(), false)),
+            Err(TryRecvError::Empty) => {}
+        }
+        let foreground = unsafe { GetForegroundWindow() }.0 as usize;
+        let owner = self.shared.owner.load(Ordering::Acquire);
+        let focused = foreground == self.shared.main || (owner != 0 && foreground == owner);
+        self.shared
+            .gate()
+            .status(Instant::now(), focused)
+            .map(|s| (s.into(), false))
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.shared.gate().close();
+        self.shared.restore();
+    }
+}
+
+struct Handler {
+    shared: Arc<Shared>,
+    menu2: Option<IContextMenu2>,
+    menu3: Option<IContextMenu3>,
+    in_extension: Cell<bool>,
+}
+
+unsafe extern "system" fn menu_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _: usize,
+    data: usize,
+) -> LRESULT {
+    // MenuResources keeps this allocation alive until the subclass is removed.
+    let handler = unsafe { &*(data as *const Handler) };
+    let shared = &handler.shared;
     unsafe {
-        let _ = PostMessageW(Some(HWND(owner)), WM_KEYDOWN, WPARAM(key), LPARAM(1));
+        match msg {
+            WM_CLOSE => {
+                shared.gate().close();
+                let _ = EndMenu();
+                return LRESULT(0);
+            }
+            WM_ACTIVATE if wp.0 & 0xffff == 0 => {
+                shared.gate().close();
+                let _ = EndMenu();
+            }
+            WM_TIMER if wp.0 == 1 && !handler.in_extension.get() => {
+                let key = shared.gate().heartbeat(Instant::now());
+                if GetForegroundWindow() != hwnd || key.is_err() {
+                    shared.gate().close();
+                    let _ = EndMenu();
+                } else if let Ok(Some(key)) = key {
+                    // Only this window's own thread can post to its live menu owner.
+                    if PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(key as usize), LPARAM(1))
+                        .is_err()
+                    {
+                        shared.gate().close();
+                        let _ = EndMenu();
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => {
+                let nested = handler.in_extension.replace(true);
+                let mut result = LRESULT(0);
+                let handled = if let Some(menu) = &handler.menu3 {
+                    menu.HandleMenuMsg2(msg, wp, lp, Some(&mut result)).is_ok()
+                } else if let Some(menu) = &handler.menu2 {
+                    result = LRESULT(isize::from(matches!(msg, WM_DRAWITEM | WM_MEASUREITEM)));
+                    msg != WM_MENUCHAR && menu.HandleMenuMsg(msg, wp, lp).is_ok()
+                } else {
+                    false
+                };
+                handler.in_extension.set(nested);
+                if handled {
+                    return result;
+                }
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, msg, wp, lp)
     }
-    true
 }
 
 #[derive(Default)]
@@ -44,18 +197,25 @@ struct MenuResources {
     pidls: Vec<*const ITEMIDLIST>,
     owner: HWND,
     popup: HMENU,
+    handler: Option<Box<Handler>>,
 }
 
 impl Drop for MenuResources {
     fn drop(&mut self) {
-        // All handles and PIDLs are created and released on the same STA thread.
         unsafe {
+            if !self.owner.is_invalid() {
+                let _ = KillTimer(Some(self.owner), 1);
+                let _ = RemoveWindowSubclass(self.owner, Some(menu_proc), 1);
+                if let Some(handler) = &self.handler {
+                    handler.shared.restore();
+                    handler.shared.owner.store(0, Ordering::Release);
+                }
+                let _ = DestroyWindow(self.owner);
+            }
             if !self.popup.is_invalid() {
                 let _ = DestroyMenu(self.popup);
             }
-            if !self.owner.is_invalid() {
-                let _ = DestroyWindow(self.owner);
-            }
+            self.handler.take();
             for pidl in &self.pidls {
                 CoTaskMemFree(Some((*pidl).cast()));
             }
@@ -64,8 +224,7 @@ impl Drop for MenuResources {
     }
 }
 
-pub fn show(paths: &[PathBuf]) -> Result<()> {
-    // The array retains the entire selection. PIDLs outlive both COM interfaces.
+fn show(paths: &[PathBuf], shared: &Arc<Shared>) -> Result<bool> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let mut resources = MenuResources::default();
@@ -83,17 +242,24 @@ pub fn show(paths: &[PathBuf]) -> Result<()> {
         let items = SHCreateShellItemArrayFromIDLists(&resources.pidls)?;
         let menu: IContextMenu = items.BindToHandler(None, &BHID_SFUIObject)?;
         resources.popup = CreatePopupMenu()?;
-        menu.QueryContextMenu(resources.popup, 0, 1, 0x7fff, 0)
-            .ok()?;
-        let mut point = POINT::default();
-        GetCursorPos(&mut point)?;
-        resources.owner = CreateWindowExW(
+        let query = menu.QueryContextMenu(resources.popup, 0, 1, 0x7fff, 0);
+        query.ok()?;
+        let count = query.0 & 0xffff;
+        if count == 0 || GetMenuItemCount(Some(resources.popup)) <= 0 {
+            return Err(Error::new(E_FAIL, "没有可用菜单项"));
+        }
+        let main = HWND(shared.main as _);
+        let mut rect = RECT::default();
+        GetWindowRect(main, &mut rect)?;
+        let x = rect.left + (rect.right - rect.left) / 2;
+        let y = rect.top + (rect.bottom - rect.top) / 2;
+        let owner = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             w!("STATIC"),
             None,
-            WS_POPUP | WS_VISIBLE,
-            point.x,
-            point.y,
+            WS_POPUP,
+            x,
+            y,
             1,
             1,
             None,
@@ -101,29 +267,121 @@ pub fn show(paths: &[PathBuf]) -> Result<()> {
             None,
             None,
         )?;
-        let _ = SetForegroundWindow(resources.owner);
-        OWNER.store(resources.owner.0, Ordering::Release);
+        resources.owner = owner;
+        let handler = resources.handler.insert(Box::new(Handler {
+            shared: shared.clone(),
+            menu3: menu.cast().ok(),
+            menu2: menu.cast().ok(),
+            in_extension: Cell::new(false),
+        }));
+        if !SetWindowSubclass(
+            owner,
+            Some(menu_proc),
+            1,
+            &**handler as *const Handler as usize,
+        )
+        .as_bool()
+            || SetTimer(Some(owner), 1, 30, None) == 0
+        {
+            return Err(Error::new(E_FAIL, "无法初始化菜单窗口"));
+        }
+        if GetForegroundWindow() != main || !shared.gate().start(Instant::now()) {
+            return Ok(false);
+        }
+        shared.owner.store(owner.0 as usize, Ordering::Release);
+        let _ = ShowWindow(owner, SW_SHOWNOACTIVATE);
+        if !SetForegroundWindow(owner).as_bool() || GetForegroundWindow() != owner {
+            return Err(Error::new(E_FAIL, "菜单未能获得焦点"));
+        }
+        if shared.gate().status(Instant::now(), true).is_some() {
+            return Ok(false);
+        }
         let id = TrackPopupMenu(
             resources.popup,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_CENTERALIGN | TPM_VCENTERALIGN,
+            x,
+            y,
             None,
-            resources.owner,
+            owner,
             None,
         )
         .0;
-        OWNER.store(std::ptr::null_mut(), Ordering::Release);
-        if id > 0 {
-            let invoke = CMINVOKECOMMANDINFO {
-                cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
-                hwnd: resources.owner,
-                lpVerb: PCSTR((id - 1) as usize as *const u8),
-                nShow: SW_SHOWNORMAL.0,
-                ..Default::default()
-            };
-            menu.InvokeCommand(&invoke)?;
+        let _ = KillTimer(Some(owner), 1);
+        let focused = GetForegroundWindow() == owner;
+        let offset = shared.gate().claim(Instant::now(), id, count, focused);
+        let _ = RemoveWindowSubclass(owner, Some(menu_proc), 1);
+        shared.restore();
+        let Some(offset) = offset else {
+            return Ok(false);
+        };
+        let invoke = CMINVOKECOMMANDINFO {
+            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+            hwnd: owner,
+            lpVerb: PCSTR(offset as *const u8),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        menu.InvokeCommand(&invoke)?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_shell_selection_can_load_and_cancel_before_activation() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [dir.path().join("菜单 A.txt"), dir.path().join("B & C.txt")];
+        for path in &paths {
+            std::fs::write(path, "sample").unwrap();
         }
-        Ok(())
+        // Exercise PIDLs, QueryContextMenu and owner setup, never show a popup on CI.
+        unsafe {
+            let main = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                1280,
+                800,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let shared = Arc::new(Shared {
+                main: main.0 as usize,
+                owner: AtomicUsize::new(0),
+                gate: Mutex::new(Gate::new(Instant::now())),
+            });
+            shared.gate().close();
+            let result = show(&paths, &shared);
+            DestroyWindow(main).unwrap();
+            assert!(!result.unwrap());
+            assert_eq!(shared.owner.load(Ordering::Acquire), 0);
+        }
+        for path in paths {
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "sample");
+        }
+    }
+
+    #[test]
+    fn disconnected_worker_releases_session() {
+        let (tx, result) = mpsc::channel();
+        drop(tx);
+        let session = Session {
+            shared: Arc::new(Shared {
+                main: 0,
+                owner: AtomicUsize::new(0),
+                gate: Mutex::new(Gate::new(Instant::now())),
+            }),
+            result,
+        };
+        assert_eq!(session.poll(), Some(("Windows 菜单已退出".into(), false)));
     }
 }
