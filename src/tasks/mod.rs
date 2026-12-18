@@ -35,13 +35,13 @@ impl TaskKind {
     pub fn label(self) -> &'static str {
         match self {
             TaskKind::External => "外部程序",
-            TaskKind::Copy => "Copy",
-            TaskKind::Move => "Move",
-            TaskKind::Delete => "Delete",
-            TaskKind::Compress => "Compress",
-            TaskKind::Decompress => "Decompress",
-            TaskKind::Upload => "Upload",
-            TaskKind::Download => "Download",
+            TaskKind::Copy => "复制",
+            TaskKind::Move => "移动",
+            TaskKind::Delete => "删除",
+            TaskKind::Compress => "压缩",
+            TaskKind::Decompress => "解压",
+            TaskKind::Upload => "上传",
+            TaskKind::Download => "下载",
             TaskKind::FtpConnect => "FTP",
         }
     }
@@ -59,11 +59,11 @@ pub enum TaskStatus {
 impl TaskStatus {
     pub fn label(self) -> &'static str {
         match self {
-            TaskStatus::Queued => "Queued",
-            TaskStatus::Running => "Running",
-            TaskStatus::Succeeded => "Succeeded",
-            TaskStatus::Failed => "Failed",
-            TaskStatus::Cancelled => "Cancelled",
+            TaskStatus::Queued => "排队中",
+            TaskStatus::Running => "进行中",
+            TaskStatus::Succeeded => "已完成",
+            TaskStatus::Failed => "失败",
+            TaskStatus::Cancelled => "已取消",
         }
     }
 
@@ -124,7 +124,7 @@ impl TaskProgress {
     pub fn progress_label(&self) -> String {
         self.percent
             .map(|percent| format!("{percent:.0}%"))
-            .unwrap_or_else(|| "Working".to_owned())
+            .unwrap_or_else(|| "处理中".to_owned())
     }
 
     pub fn detail_label(&self) -> String {
@@ -133,7 +133,7 @@ impl TaskProgress {
         }
 
         if self.cancellation_requested && self.status.is_active() {
-            return "Cancellation requested".to_owned();
+            return "正在取消".to_owned();
         }
 
         self.current_file
@@ -270,7 +270,7 @@ impl TaskOutcome {
         match self {
             TaskOutcome::Succeeded(data) => Ok(data.clone()),
             TaskOutcome::Failed(error) => Err(error.clone()),
-            TaskOutcome::Cancelled => Err("Task cancelled.".to_owned()),
+            TaskOutcome::Cancelled => Err("任务已取消。".to_owned()),
         }
     }
 }
@@ -693,22 +693,22 @@ pub enum DeleteMode {
 impl DeleteMode {
     pub fn success_message(self, item_count: usize) -> String {
         match self {
-            DeleteMode::RecycleBin => format!("Moved {item_count} item(s) to the Recycle Bin."),
-            DeleteMode::Permanent => format!("Permanently deleted {item_count} item(s)."),
+            DeleteMode::RecycleBin => format!("已将 {item_count} 项移到回收站"),
+            DeleteMode::Permanent => format!("已永久删除 {item_count} 项"),
         }
     }
 
     fn ready_label(self) -> &'static str {
         match self {
-            DeleteMode::RecycleBin => "Ready to move to Recycle Bin",
-            DeleteMode::Permanent => "Ready to permanently delete",
+            DeleteMode::RecycleBin => "准备移到回收站",
+            DeleteMode::Permanent => "准备永久删除",
         }
     }
 }
 
 fn delete_task(reporter: TaskReporter, paths: Vec<PathBuf>, mode: DeleteMode) -> TaskOutcome {
     if paths.is_empty() {
-        return TaskOutcome::Failed("No items selected for deletion.".to_owned());
+        return TaskOutcome::Failed("请选择要删除的项目".to_owned());
     }
 
     let plan = match precompute_local_tree_totals(&paths) {
@@ -719,7 +719,7 @@ fn delete_task(reporter: TaskReporter, paths: Vec<PathBuf>, mode: DeleteMode) ->
         },
         Err(error) => {
             reporter.progress(ProgressSnapshot {
-                current_file: Some(format!("Size scan unavailable: {error}")),
+                current_file: Some(format!("无法统计大小： {error}")),
                 total_items: u64::try_from(paths.len()).ok(),
                 ..ProgressSnapshot::default()
             });
@@ -846,7 +846,7 @@ fn local_transfer_task(
     overwrite: bool,
 ) -> TaskOutcome {
     if sources.is_empty() {
-        return TaskOutcome::Failed("No items selected.".to_owned());
+        return TaskOutcome::Failed("未选择项目".to_owned());
     }
 
     let plan = match LocalTransferPlan::new(sources, target_directory, overwrite) {
@@ -856,7 +856,7 @@ fn local_transfer_task(
 
     reporter.progress(ProgressSnapshot {
         current_file: Some(format!(
-            "{} into {}",
+            "{} 到 {}",
             kind.verb(),
             plan.target_directory.display()
         )),
@@ -912,10 +912,7 @@ impl LocalTransferPlan {
         overwrite: bool,
     ) -> Result<Self, String> {
         if !target_directory.is_dir() {
-            return Err(format!(
-                "Target {} is not a directory.",
-                target_directory.display()
-            ));
+            return Err(format!("目标 {} 不是目录", target_directory.display()));
         }
 
         let mut roots = Vec::new();
@@ -924,23 +921,19 @@ impl LocalTransferPlan {
         for source in sources {
             let file_name = source
                 .file_name()
-                .ok_or_else(|| format!("Cannot determine a name for {}.", source.display()))?;
+                .ok_or_else(|| format!("无法确定 {} 的名称", source.display()))?;
             let target = target_directory.join(file_name);
 
             if !overwrite && target.exists() {
-                return Err(format!("{} already exists.", target.display()));
+                return Err(format!("{} 已存在。", target.display()));
             }
 
             if source.is_dir() && target_directory.starts_with(&source) {
-                return Err(format!(
-                    "Cannot copy or move {} into itself.",
-                    source.display()
-                ));
+                return Err(format!("无法将 {} 复制或移动到自身", source.display()));
             }
 
-            let root_totals = local_path_totals(&source).map_err(|source_error| {
-                format!("Cannot scan {}: {source_error}", source.display())
-            })?;
+            let root_totals = local_path_totals(&source)
+                .map_err(|source_error| format!("无法扫描 {}: {source_error}", source.display()))?;
             totals.add(root_totals);
             roots.push(LocalTransferRoot {
                 source,
@@ -1009,19 +1002,18 @@ fn copy_path_recursive(
     }
 
     let metadata = std_fs::symlink_metadata(source)
-        .map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
+        .map_err(|error| format!("无法读取 {}: {error}", source.display()))?;
 
     if metadata.is_dir() {
         std_fs::create_dir_all(target)
-            .map_err(|error| format!("Cannot create {}: {error}", target.display()))?;
+            .map_err(|error| format!("无法创建 {}: {error}", target.display()))?;
         tracker.finish_item();
         reporter.progress(tracker.snapshot(source));
 
         for entry in std_fs::read_dir(source)
-            .map_err(|error| format!("Cannot read {}: {error}", source.display()))?
+            .map_err(|error| format!("无法读取 {}: {error}", source.display()))?
         {
-            let entry =
-                entry.map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
+            let entry = entry.map_err(|error| format!("无法读取 {}: {error}", source.display()))?;
             copy_path_recursive(
                 reporter,
                 tracker,
@@ -1034,7 +1026,7 @@ fn copy_path_recursive(
         tracker.finish_item();
         reporter.progress(tracker.snapshot(source));
     } else {
-        return Err(format!("Unsupported file type: {}.", source.display()));
+        return Err(format!("不支持的文件类型：{}", source.display()));
     }
 
     Ok(())
@@ -1047,13 +1039,13 @@ fn copy_file_with_progress(
     target: &Path,
 ) -> Result<(), String> {
     let mut input = std_fs::File::open(source)
-        .map_err(|error| format!("Cannot open {}: {error}", source.display()))?;
+        .map_err(|error| format!("无法打开 {}: {error}", source.display()))?;
     let mut output = std_fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .open(target)
-        .map_err(|error| format!("Cannot create {}: {error}", target.display()))?;
+        .map_err(|error| format!("无法创建 {}: {error}", target.display()))?;
     let mut buffer = [0u8; 64 * 1024];
 
     loop {
@@ -1063,14 +1055,14 @@ fn copy_file_with_progress(
 
         let bytes_read = input
             .read(&mut buffer)
-            .map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
+            .map_err(|error| format!("无法读取 {}: {error}", source.display()))?;
         if bytes_read == 0 {
             break;
         }
 
         output
             .write_all(&buffer[..bytes_read])
-            .map_err(|error| format!("Cannot write {}: {error}", target.display()))?;
+            .map_err(|error| format!("无法写入 {}: {error}", target.display()))?;
         tracker.add_bytes(bytes_read as u64);
         reporter.progress(tracker.snapshot(source));
     }
@@ -1078,18 +1070,18 @@ fn copy_file_with_progress(
     Ok(())
 }
 
-const TASK_CANCELLED_MESSAGE: &str = "Task cancelled.";
+const TASK_CANCELLED_MESSAGE: &str = "任务已取消。";
 
 fn remove_source_after_move(source: &Path) -> Result<(), String> {
     let metadata = std_fs::symlink_metadata(source)
-        .map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
+        .map_err(|error| format!("无法读取 {}: {error}", source.display()))?;
 
     if metadata.is_dir() {
         std_fs::remove_dir_all(source)
-            .map_err(|error| format!("Cannot remove {}: {error}", source.display()))
+            .map_err(|error| format!("无法移除 {}: {error}", source.display()))
     } else {
         std_fs::remove_file(source)
-            .map_err(|error| format!("Cannot remove {}: {error}", source.display()))
+            .map_err(|error| format!("无法移除 {}: {error}", source.display()))
     }
 }
 
@@ -1149,7 +1141,7 @@ pub fn precompute_local_tree_totals(paths: &[PathBuf]) -> Result<LocalTreePlan, 
 
     for path in paths {
         let root_totals = local_path_totals(path)
-            .map_err(|source| format!("Cannot scan {}: {source}", path.display()))?;
+            .map_err(|source| format!("无法扫描 {}: {source}", path.display()))?;
         totals.add(root_totals);
         roots.push(LocalTreeRoot {
             path: path.clone(),
@@ -1440,7 +1432,7 @@ mod tests {
         let error =
             LocalTransferPlan::new(vec![source], target, false).expect_err("target conflict");
 
-        assert!(error.contains("already exists"));
+        assert!(error.contains("已存在"));
         fs::remove_dir_all(&root).expect("remove test dir");
     }
 

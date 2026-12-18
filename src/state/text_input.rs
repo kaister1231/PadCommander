@@ -214,15 +214,15 @@ impl OnScreenKey {
     pub fn label(self) -> &'static str {
         match self {
             OnScreenKey::Text(text) => text,
-            OnScreenKey::Space => "Space",
-            OnScreenKey::Backspace => "Back",
-            OnScreenKey::Clear => "Clear",
+            OnScreenKey::Space => "空格",
+            OnScreenKey::Backspace => "后退",
+            OnScreenKey::Clear => "清空",
             OnScreenKey::CursorLeft => "<",
             OnScreenKey::CursorRight => ">",
-            OnScreenKey::Shift => "Shift",
-            OnScreenKey::Symbols => "Sym",
-            OnScreenKey::Confirm => "OK",
-            OnScreenKey::Cancel => "Cancel",
+            OnScreenKey::Shift => "切换",
+            OnScreenKey::Symbols => "符号",
+            OnScreenKey::Confirm => "确定",
+            OnScreenKey::Cancel => "取消",
         }
     }
 
@@ -256,16 +256,16 @@ impl TextInputPurpose {
     pub fn title(self) -> &'static str {
         match self {
             TextInputPurpose::Program(_) => "名称|程序绝对路径|扩展名|参数…",
-            TextInputPurpose::CreateFolder => "Create Folder",
-            TextInputPurpose::CreateFile => "Create File",
-            TextInputPurpose::CreateTextFile => "Create Text File",
-            TextInputPurpose::Rename => "Rename",
-            TextInputPurpose::ConnectFtp => "Server Address",
-            TextInputPurpose::ArchiveName => "Archive Name",
-            TextInputPurpose::ArchiveDestination => "Extract To Folder",
-            TextInputPurpose::ArchivePassword => "Archive Password",
-            TextInputPurpose::ShortcutName => "Shortcut Name",
-            TextInputPurpose::FtpPassword => "Password",
+            TextInputPurpose::CreateFolder => "新建文件夹",
+            TextInputPurpose::CreateFile => "新建文件",
+            TextInputPurpose::CreateTextFile => "新建文本文件",
+            TextInputPurpose::Rename => "重命名",
+            TextInputPurpose::ConnectFtp => "服务器地址",
+            TextInputPurpose::ArchiveName => "压缩包名称",
+            TextInputPurpose::ArchiveDestination => "解压到文件夹",
+            TextInputPurpose::ArchivePassword => "压缩包密码",
+            TextInputPurpose::ShortcutName => "快捷方式名称",
+            TextInputPurpose::FtpPassword => "密码",
         }
     }
 
@@ -433,7 +433,7 @@ fn validate_text_input(purpose: TextInputPurpose, value: &str) -> Option<String>
         return crate::external::Program::parse(trimmed).err();
     }
     if trimmed.is_empty() {
-        return Some("Name cannot be empty.".to_owned());
+        return Some("名称不能为空。".to_owned());
     }
 
     if !purpose.uses_windows_filename_validation() {
@@ -443,7 +443,7 @@ fn validate_text_input(purpose: TextInputPurpose, value: &str) -> Option<String>
     if cfg!(windows) {
         validate_windows_filename(trimmed)
     } else if trimmed.contains('/') {
-        Some("Filenames cannot contain '/'.".to_owned())
+        Some("文件名不能包含斜杠。".to_owned())
     } else {
         None
     }
@@ -452,11 +452,11 @@ fn validate_text_input(purpose: TextInputPurpose, value: &str) -> Option<String>
 fn validate_windows_filename(value: &str) -> Option<String> {
     const INVALID_CHARS: [char; 9] = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
     if let Some(ch) = value.chars().find(|ch| INVALID_CHARS.contains(ch)) {
-        return Some(format!("Windows filenames cannot contain '{ch}'."));
+        return Some(format!("Windows 文件名不能包含“{ch}”。"));
     }
 
     if value.ends_with('.') || value.ends_with(' ') {
-        return Some("Windows filenames cannot end with a space or period.".to_owned());
+        return Some("文件名不能以空格或句点结尾。".to_owned());
     }
 
     let stem = value
@@ -489,7 +489,7 @@ fn validate_windows_filename(value: &str) -> Option<String> {
             | "LPT8"
             | "LPT9"
     ) {
-        return Some(format!("'{value}' is a reserved Windows filename."));
+        return Some(format!("“{value}”是 Windows 保留名称。"));
     }
 
     None

@@ -83,6 +83,8 @@ pub enum Operation {
     ShellMenu,
     Open,
     Compress,
+    CompressFolder,
+    CompressOther,
     ExtractHere,
     ExtractFolder,
     ExtractOther,
@@ -95,6 +97,8 @@ impl Operation {
             Self::ShellMenu => "Windows 右键菜单",
             Self::Open => "WinRAR 打开",
             Self::Compress => "WinRAR 压缩到当前目录",
+            Self::CompressFolder => "WinRAR 压缩到同名文件夹",
+            Self::CompressOther => "WinRAR 压缩到另一栏",
             Self::ExtractHere => "WinRAR 解压到当前目录",
             Self::ExtractFolder => "WinRAR 解压到同名文件夹",
             Self::ExtractOther => "WinRAR 解压到另一栏",
@@ -122,6 +126,12 @@ pub fn available(items: &[FileEntry], other: &Path, programs: &[Program]) -> Vec
             ops.push(Operation::Notepad);
         }
         ops.extend([Operation::ShellMenu, Operation::Compress]);
+        if items[0].kind != FileEntryKind::Directory && !extension(&items[0]).is_empty() {
+            ops.push(Operation::CompressFolder);
+        }
+        if other.is_absolute() {
+            ops.push(Operation::CompressOther);
+        }
         if items.iter().all(|i| {
             i.kind != FileEntryKind::Directory
                 && matches!(

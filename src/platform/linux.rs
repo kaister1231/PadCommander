@@ -8,7 +8,7 @@ use std::{
     process::Command,
 };
 
-pub const ROOTS_LABEL: &str = "Devices";
+pub const ROOTS_LABEL: &str = "设备";
 pub const SUPPORTS_SHORTCUTS: bool = false;
 
 pub fn home_dir() -> Option<PathBuf> {
@@ -20,7 +20,7 @@ pub fn config_dir() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| home_dir().map(|home| home.join(".config")))
         .unwrap_or_else(env::temp_dir)
-        .join("PadCommander")
+        .join("PadCommander-Legion-ZH")
 }
 
 pub fn logical_drive_roots() -> Vec<PathBuf> {
@@ -96,4 +96,11 @@ pub fn run_builtin(
     _: &crate::tasks::TaskReporter,
 ) -> Result<(), String> {
     Err("此操作仅支持 Windows".into())
+}
+
+pub fn system_chinese_font() -> Option<eframe::egui::FontData> {
+    let bytes = std::fs::read("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").ok()?;
+    let mut font = eframe::egui::FontData::from_owned(bytes);
+    font.index = 2;
+    Some(font)
 }

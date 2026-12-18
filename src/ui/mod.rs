@@ -26,7 +26,7 @@ const COMMAND_SHEET_WIDTH: f32 = 420.0;
 
 pub fn show(ui: &mut egui::Ui, state: &AppState, images: &ButtonImages) -> Vec<CommanderAction> {
     let mut actions = Vec::new();
-    let tc = ThemeColors::for_theme(state.settings.theme);
+    let tc = ThemeColors::for_settings(&state.settings);
 
     egui::Panel::top("top_title")
         .exact_size(TOP_BAR_HEIGHT)
@@ -60,7 +60,7 @@ fn top_bar(ui: &mut egui::Ui, state: &AppState, tc: &ThemeColors) {
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(APP_TITLE)
-                .font(theme::bold(18.0))
+                .font(tc.bold(18.0))
                 .color(tc.text),
         );
 
@@ -150,14 +150,14 @@ fn paint_progress_bar(painter: &egui::Painter, rect: egui::Rect, fraction: f32, 
 
 fn hint_bar(ui: &mut egui::Ui, state: &AppState, images: &ButtonImages, tc: &ThemeColors) {
     let hints: [(&[Btn], &str); 8] = [
-        (&[images.dpad_all], "Move"),
-        (&[images.south], "Open"),
-        (&[images.east], "Back"),
-        (&[images.west], "Mark"),
-        (&[images.north], "Actions"),
-        (&[images.lb, images.rb], "Page"),
-        (&[images.start], "Settings"),
-        (&[images.select], "Help"),
+        (&[images.dpad_all], "移动"),
+        (&[images.south], "打开"),
+        (&[images.east], "后退"),
+        (&[images.west], "标记"),
+        (&[images.north], "操作"),
+        (&[images.lb, images.rb], "翻页"),
+        (&[images.start], "设置"),
+        (&[images.select], "帮助"),
     ];
 
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -194,8 +194,8 @@ fn render_command_sheet(
 
     let width = COMMAND_SHEET_WIDTH.min(screen_rect.width());
     let (active, other, other_name) = match state.active_pane {
-        PaneSide::Left => (&state.left_pane, &state.right_pane, "right"),
-        PaneSide::Right => (&state.right_pane, &state.left_pane, "left"),
+        PaneSide::Left => (&state.left_pane, &state.right_pane, "右"),
+        PaneSide::Right => (&state.right_pane, &state.left_pane, "左"),
     };
     let marked = active.marked_summary();
 
@@ -217,8 +217,8 @@ fn render_command_sheet(
                     ui.spacing_mut().item_spacing.y = 4.0;
 
                     ui.label(
-                        egui::RichText::new("Actions")
-                            .font(theme::bold(22.0))
+                        egui::RichText::new("操作")
+                            .font(tc.bold(22.0))
                             .color(tc.text),
                     );
                     ui.add_space(4.0);
@@ -230,8 +230,8 @@ fn render_command_sheet(
                                 .inner_margin(egui::Margin::symmetric(10, 3))
                                 .show(ui, |ui| {
                                     ui.label(
-                                        egui::RichText::new(format!("{} marked", marked.count))
-                                            .font(theme::bold(13.0))
+                                        egui::RichText::new(format!("已标记 {} 项", marked.count))
+                                            .font(tc.bold(13.0))
                                             .color(tc.mark),
                                     );
                                 });
@@ -253,7 +253,7 @@ fn render_command_sheet(
                         paint_arrow_right(ui.painter(), arrow_rect, tc.accent);
                         ui.label(
                             egui::RichText::new(folder_name(&other.current_location))
-                                .font(theme::bold(14.0))
+                                .font(tc.bold(14.0))
                                 .color(tc.text),
                         );
                     });
@@ -269,7 +269,7 @@ fn render_command_sheet(
                                     ui.add_space(8.0);
                                     ui.label(
                                         egui::RichText::new(group)
-                                            .font(theme::bold(10.5))
+                                            .font(tc.bold(10.5))
                                             .color(tc.faint),
                                     );
                                     current_group = Some(group);
@@ -295,9 +295,9 @@ fn render_command_sheet(
                     ui.horizontal(|ui| {
                         ui.set_height(40.0);
                         for (glyph, label) in [
-                            (images.dpad_all, "Move"),
-                            (images.south, "Run"),
-                            (images.east, "Close"),
+                            (images.dpad_all, "移动"),
+                            (images.south, "执行"),
+                            (images.east, "关闭"),
                         ] {
                             btn_sized(ui, glyph, HINT_GLYPH_SIZE);
                             ui.label(label);
@@ -355,9 +355,9 @@ fn command_row(
 
     let text_left = icon_rect.right() + 12.0;
     let label_font = if focused {
-        theme::bold(15.0)
+        tc.bold(15.0)
     } else {
-        theme::regular(15.0)
+        tc.regular(15.0)
     };
     let label = command_label(entry, other_pane);
     if let Some(note) = note {
@@ -372,7 +372,7 @@ fn command_row(
             egui::pos2(text_left, rect.center().y + 10.0),
             egui::Align2::LEFT_CENTER,
             note,
-            theme::regular(12.0),
+            tc.regular(12.0),
             tc.muted,
         );
     } else {
@@ -410,30 +410,30 @@ fn command_group(action: &CommanderAction) -> &'static str {
     match action {
         CommanderAction::CopyToOtherPane
         | CommanderAction::MoveToOtherPane
-        | CommanderAction::CreateShortcutInOtherPane => "TRANSFER",
-        CommanderAction::CompressToOtherPane | CommanderAction::DecompressToOtherPane => "ARCHIVE",
-        CommanderAction::ConnectFtp | CommanderAction::DisconnectFtp => "REMOTE",
+        | CommanderAction::CreateShortcutInOtherPane => "传输",
+        CommanderAction::CompressToOtherPane | CommanderAction::DecompressToOtherPane => "压缩包",
+        CommanderAction::ConnectFtp | CommanderAction::DisconnectFtp => "远程",
         CommanderAction::External(_) => "外部程序",
         CommanderAction::EditProgram(_) => "程序配置",
-        CommanderAction::Delete => "REMOVE",
-        _ => "ORGANIZE",
+        CommanderAction::Delete => "删除",
+        _ => "整理",
     }
 }
 
 fn command_label(entry: &CommandMenuEntry, other_pane: &str) -> String {
     match entry.action {
-        CommanderAction::CopyToOtherPane => format!("Copy to {other_pane} pane"),
-        CommanderAction::MoveToOtherPane => format!("Move to {other_pane} pane"),
+        CommanderAction::CopyToOtherPane => format!("复制到{other_pane}栏"),
+        CommanderAction::MoveToOtherPane => format!("移动到{other_pane}栏"),
         CommanderAction::CreateShortcutInOtherPane => {
-            format!("Create shortcut in {other_pane} pane")
+            format!("在{other_pane}栏创建快捷方式")
         }
-        CommanderAction::CompressToOtherPane => format!("Compress to {other_pane} pane"),
-        CommanderAction::DecompressToOtherPane => format!("Decompress to {other_pane} pane"),
-        CommanderAction::CreateFolder => "New folder".to_owned(),
-        CommanderAction::CreateTextFile => "New text file".to_owned(),
-        CommanderAction::OpenSortBy => "Sort by…".to_owned(),
-        CommanderAction::ConnectFtp => "Connect to server…".to_owned(),
-        CommanderAction::DisconnectFtp => "Disconnect from server".to_owned(),
+        CommanderAction::CompressToOtherPane => format!("压缩到{other_pane}栏"),
+        CommanderAction::DecompressToOtherPane => format!("解压到{other_pane}栏"),
+        CommanderAction::CreateFolder => "新建文件夹".to_owned(),
+        CommanderAction::CreateTextFile => "新建文本文件".to_owned(),
+        CommanderAction::OpenSortBy => "排序方式…".to_owned(),
+        CommanderAction::ConnectFtp => "连接服务器…".to_owned(),
+        CommanderAction::DisconnectFtp => "断开连接".to_owned(),
         _ => entry.label.to_owned(),
     }
 }
@@ -442,13 +442,17 @@ fn command_note(action: &CommanderAction, state: &AppState, marked_count: usize)
     if *action != CommanderAction::Delete {
         return None;
     }
-    let what = if marked_count > 1 { "them" } else { "it" };
-    Some(if state.active_pane_is_on_server() {
-        format!("Deletes {what} permanently from the server")
-    } else if state.settings.use_recycle_bin {
-        format!("Moves {what} to the Recycle Bin")
+    let what = if marked_count > 1 {
+        "所选项目"
     } else {
-        format!("Deletes {what} permanently")
+        "所选项"
+    };
+    Some(if state.active_pane_is_on_server() {
+        format!("从服务器永久删除{what}")
+    } else if state.settings.use_recycle_bin {
+        format!("将{what}移到回收站")
+    } else {
+        format!("永久删除{what}")
     })
 }
 
@@ -656,31 +660,25 @@ fn modal_overlay(
                     }
                     DialogState::DeleteConfirm(confirm) => {
                         let count = confirm.item_count();
-                        let items_label = if count == 1 { "item" } else { "item(s)" };
+                        let items_label = "项";
                         let on_server = confirm
                             .items
                             .iter()
                             .any(|entry| crate::ftp::is_ftp_location(&entry.virtual_path));
                         if on_server {
-                            ui.heading("Delete from Server");
-                            ui.label(format!(
-                                "Permanently delete {} {} from the server?",
-                                count, items_label
-                            ));
+                            ui.heading("从服务器删除");
+                            ui.label(format!("从服务器永久删除 {} {}？", count, items_label));
                         } else if state.settings.use_recycle_bin {
-                            ui.heading("Delete to Recycle Bin");
-                            ui.label(format!(
-                                "Move {} {} to the Recycle Bin?",
-                                count, items_label
-                            ));
+                            ui.heading("移到回收站");
+                            ui.label(format!("将 {} {}移到回收站？", count, items_label));
                         } else {
-                            ui.heading("Permanently Delete");
-                            ui.label(format!("Permanently delete {} {}?", count, items_label));
+                            ui.heading("永久删除");
+                            ui.label(format!("永久删除 {} {}？", count, items_label));
                         }
-                        let examples_label = if count == 1 { "File" } else { "Examples" };
+                        let examples_label = if count == 1 { "文件" } else { "示例" };
                         ui.label(format!("{}: {}", examples_label, confirm.examples()));
                         ui.add_space(8.0);
-                        for (index, label) in ["Delete", "Cancel"].iter().enumerate() {
+                        for (index, label) in ["删除", "取消"].iter().enumerate() {
                             let focused = index == confirm.focused_index;
                             let mut button = egui::Button::new(*label);
                             if focused {
@@ -700,14 +698,11 @@ fn modal_overlay(
                         gamepad_hint_move_select_cancel(ui, images);
                     }
                     DialogState::ShortcutConflict(confirm) => {
-                        ui.heading("Overwrite Shortcut");
-                        ui.label(format!(
-                            "{} already exists.",
-                            confirm.shortcut_path().display()
-                        ));
-                        ui.label(format!("Target: {}", confirm.target_path().display()));
+                        ui.heading("覆盖快捷方式");
+                        ui.label(format!("{} 已存在。", confirm.shortcut_path().display()));
+                        ui.label(format!("目标：{}", confirm.target_path().display()));
                         ui.add_space(8.0);
-                        for (index, label) in ["Overwrite", "Cancel"].iter().enumerate() {
+                        for (index, label) in ["覆盖", "取消"].iter().enumerate() {
                             let focused = index == confirm.focused_index;
                             let mut button = egui::Button::new(*label);
                             if focused {
@@ -730,14 +725,14 @@ fn modal_overlay(
                         render_transfer_conflict(ui, conflict, actions, images, tc);
                     }
                     DialogState::Settings(settings_modal) => {
-                        ui.heading("Settings");
+                        ui.heading("设置");
                         ui.add_space(8.0);
                         settings_row(
                             ui,
                             settings_modal.focused_setting() == SettingsModalFocus::UiScale,
                             tc,
                             |ui| {
-                                ui.strong("UI scale");
+                                ui.strong("界面缩放");
                                 ui.add_space(18.0);
                                 if ui.button("-").clicked() {
                                     actions.push(CommanderAction::DecreaseUiScale);
@@ -761,16 +756,16 @@ fn modal_overlay(
                             settings_modal.focused_setting() == SettingsModalFocus::UseRecycleBin,
                             tc,
                             |ui| {
-                                ui.strong("Use Recycle Bin");
+                                ui.strong("使用回收站");
                                 ui.add_space(18.0);
                                 let mut use_recycle_bin = state.settings.use_recycle_bin;
                                 if ui.checkbox(&mut use_recycle_bin, "").clicked() {
                                     actions.push(CommanderAction::ToggleUseRecycleBin);
                                 }
                                 ui.label(if state.settings.use_recycle_bin {
-                                    "Enabled"
+                                    "开启"
                                 } else {
-                                    "Disabled"
+                                    "关闭"
                                 });
                             },
                         );
@@ -780,16 +775,16 @@ fn modal_overlay(
                             settings_modal.focused_setting() == SettingsModalFocus::ShowHiddenFiles,
                             tc,
                             |ui| {
-                                ui.strong("Show Hidden Files");
+                                ui.strong("显示隐藏文件");
                                 ui.add_space(18.0);
                                 let mut show_hidden_files = state.settings.show_hidden_files;
                                 if ui.checkbox(&mut show_hidden_files, "").clicked() {
                                     actions.push(CommanderAction::ToggleShowHiddenFiles);
                                 }
                                 ui.label(if state.settings.show_hidden_files {
-                                    "Yes"
+                                    "是"
                                 } else {
-                                    "No"
+                                    "否"
                                 });
                             },
                         );
@@ -800,7 +795,7 @@ fn modal_overlay(
                                 == SettingsModalFocus::ControllerOverride,
                             tc,
                             |ui| {
-                                ui.strong("Controller Buttons");
+                                ui.strong("手柄按键");
                                 ui.add_space(18.0);
                                 if ui.button("◀").clicked() {
                                     actions.push(CommanderAction::AdjustFocusedSettingLeft);
@@ -810,7 +805,7 @@ fn modal_overlay(
                                     actions.push(CommanderAction::AdjustFocusedSettingRight);
                                 }
                                 if state.settings.controller_override == ControllerOverride::Auto {
-                                    ui.label("(auto-detect)");
+                                    ui.label("（自动识别）");
                                 }
                             },
                         );
@@ -820,7 +815,7 @@ fn modal_overlay(
                             settings_modal.focused_setting() == SettingsModalFocus::Theme,
                             tc,
                             |ui| {
-                                ui.strong("Theme");
+                                ui.strong("主题");
                                 ui.add_space(18.0);
                                 if ui.button("◀").clicked() {
                                     actions.push(CommanderAction::AdjustFocusedSettingLeft);
@@ -832,10 +827,43 @@ fn modal_overlay(
                             },
                         );
                         ui.add_space(8.0);
+                        settings_row(
+                            ui,
+                            settings_modal.focused_setting() == SettingsModalFocus::FontSize,
+                            tc,
+                            |ui| {
+                                ui.strong("文字大小");
+                                if ui.button("◀").clicked() {
+                                    actions.push(CommanderAction::ChangeFontSize(-1));
+                                }
+                                ui.label(state.settings.font_size.to_string());
+                                if ui.button("▶").clicked() {
+                                    actions.push(CommanderAction::ChangeFontSize(1));
+                                }
+                            },
+                        );
+                        settings_row(
+                            ui,
+                            settings_modal.focused_setting() == SettingsModalFocus::Weight,
+                            tc,
+                            |ui| {
+                                ui.strong("文字粗细");
+                                if ui
+                                    .button(if state.settings.bold_text {
+                                        "粗体"
+                                    } else {
+                                        "常规"
+                                    })
+                                    .clicked()
+                                {
+                                    actions.push(CommanderAction::ToggleBold);
+                                }
+                            },
+                        );
                         {
                             let focused =
                                 settings_modal.focused_setting() == SettingsModalFocus::Quit;
-                            let mut button = egui::Button::new("Quit App")
+                            let mut button = egui::Button::new("退出程序")
                                 .stroke(egui::Stroke::new(2.0_f32, egui::Color32::TRANSPARENT));
                             if focused {
                                 button = button
@@ -849,20 +877,20 @@ fn modal_overlay(
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             btn(ui, images.dpad_all);
-                            ui.label("choose/change");
+                            ui.label("选择或调整");
                             ui.label(" · ");
                             btn(ui, images.south);
-                            ui.label("toggle");
+                            ui.label("切换");
                             ui.label(" · ");
                             btn(ui, images.east);
-                            ui.label("close");
+                            ui.label("关闭");
                         });
                     }
                     DialogState::Favourites(favourites) => {
-                        ui.heading("Favourites");
+                        ui.heading("收藏夹");
                         ui.add_space(8.0);
                         if state.settings.favourites.is_empty() {
-                            ui.label("No favourite folders saved.");
+                            ui.label("暂无收藏文件夹。");
                         } else {
                             for (index, favourite) in state.settings.favourites.iter().enumerate() {
                                 let focused = index == favourites.focused_index;
@@ -870,7 +898,7 @@ fn modal_overlay(
                                 let label = if exists {
                                     crate::fs::location_label(favourite).to_owned()
                                 } else {
-                                    format!("{} (missing)", crate::fs::location_label(favourite))
+                                    format!("{}（已失效）", crate::fs::location_label(favourite))
                                 };
                                 let mut button = egui::Button::new(label);
                                 if focused {
@@ -887,24 +915,24 @@ fn modal_overlay(
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             btn(ui, images.dpad_all);
-                            ui.label("move");
+                            ui.label("移动");
                             ui.label(" · ");
                             btn(ui, images.south);
-                            ui.label("open");
+                            ui.label("打开");
                             ui.label(" · ");
                             btn(ui, images.north);
-                            ui.label("add");
+                            ui.label("添加");
                             ui.label(" · ");
                             btn(ui, images.west);
-                            ui.label("remove");
+                            ui.label("移除");
                             ui.label(" · ");
                             btn(ui, images.east);
-                            ui.label("close");
+                            ui.label("关闭");
                         });
                     }
                     DialogState::FtpServers(servers) => {
-                        ui.heading("Servers");
-                        ui.label(egui::RichText::new("FTP and FTPS connections").color(tc.muted));
+                        ui.heading("服务器");
+                        ui.label(egui::RichText::new("FTP 和 FTPS 连接").color(tc.muted));
                         ui.add_space(8.0);
                         let rows = state
                             .settings
@@ -912,12 +940,12 @@ fn modal_overlay(
                             .iter()
                             .map(|server| {
                                 if server.saved_password.is_some() {
-                                    format!("{}  (password saved)", server.label())
+                                    format!("{}（已保存密码）", server.label())
                                 } else {
                                     server.label()
                                 }
                             })
-                            .chain(["+ Add server".to_owned()]);
+                            .chain(["+ 添加服务器".to_owned()]);
                         for (index, label) in rows.enumerate() {
                             let mut button = egui::Button::new(label);
                             if index == servers.focused_index {
@@ -933,35 +961,30 @@ fn modal_overlay(
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             btn(ui, images.dpad_all);
-                            ui.label("move");
+                            ui.label("移动");
                             ui.label(" · ");
                             btn(ui, images.south);
-                            ui.label("connect");
+                            ui.label("连接");
                             ui.label(" · ");
                             btn(ui, images.north);
-                            ui.label("add");
+                            ui.label("添加");
                             ui.label(" · ");
                             btn(ui, images.west);
-                            ui.label("remove");
+                            ui.label("移除");
                             ui.label(" · ");
                             btn(ui, images.east);
-                            ui.label("close");
+                            ui.label("关闭");
                         });
                     }
                     DialogState::SavePassword(prompt) => {
-                        ui.heading("Save Password?");
-                        ui.label(format!(
-                            "Remember the password for {} on this device?",
-                            prompt.server_label
-                        ));
+                        ui.heading("保存密码？");
+                        ui.label(format!("在此设备上记住 {} 的密码？", prompt.server_label));
                         ui.label(
-                            egui::RichText::new(
-                                "It is encrypted with a key stored next to your settings.",
-                            )
-                            .color(tc.muted),
+                            egui::RichText::new("密码已加密，密钥保存在配置目录中。")
+                                .color(tc.muted),
                         );
                         ui.add_space(8.0);
-                        for (index, label) in ["Save password", "Don't save"].iter().enumerate() {
+                        for (index, label) in ["保存密码", "不保存"].iter().enumerate() {
                             let mut button = egui::Button::new(*label);
                             if index == prompt.focused_index {
                                 button = button
@@ -980,7 +1003,7 @@ fn modal_overlay(
                         gamepad_hint_move_select_cancel(ui, images);
                     }
                     DialogState::Decompress(decompress) => {
-                        ui.heading("Decompress");
+                        ui.heading("解压");
                         ui.label(&decompress.archive.display_name);
                         ui.add_space(8.0);
                         for (index, choice) in decompress.choices().iter().enumerate() {
@@ -1000,17 +1023,17 @@ fn modal_overlay(
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             btn(ui, images.dpad_all);
-                            ui.label("move");
+                            ui.label("移动");
                             ui.label(" · ");
                             btn(ui, images.south);
-                            ui.label("select");
+                            ui.label("选择");
                             ui.label(" · ");
                             btn(ui, images.east);
-                            ui.label("cancel");
+                            ui.label("取消");
                         });
                     }
                     DialogState::SortBy(sort_by) => {
-                        ui.heading("Sort By");
+                        ui.heading("排序方式");
                         ui.add_space(8.0);
                         for (index, sort_order) in sort_by.choices().iter().enumerate() {
                             let focused = index == sort_by.focused_index;
@@ -1027,13 +1050,13 @@ fn modal_overlay(
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             btn(ui, images.dpad_all);
-                            ui.label("move");
+                            ui.label("移动");
                             ui.label(" · ");
                             btn(ui, images.south);
-                            ui.label("select");
+                            ui.label("选择");
                             ui.label(" · ");
                             btn(ui, images.east);
-                            ui.label("cancel");
+                            ui.label("取消");
                         });
                     }
                     DialogState::OperationProgress(task_id) => {
@@ -1054,8 +1077,8 @@ fn render_operation_progress(
     tc: &ThemeColors,
 ) {
     let Some(task) = state.task_manager.task_by_id(task_id) else {
-        ui.heading("Operation");
-        ui.label("Loading...");
+        ui.heading("操作");
+        ui.label("加载中…");
         return;
     };
 
@@ -1100,7 +1123,7 @@ fn render_operation_progress(
     if task.total_bytes.is_some() || task.total_items.is_some() {
         let mut parts: Vec<String> = Vec::new();
         if let Some(total) = task.total_items {
-            parts.push(format!("{} of {} items", task.items_done, total));
+            parts.push(format!("{} / {} 项", task.items_done, total));
         }
         if let Some(total) = task.total_bytes {
             parts.push(format!(
@@ -1118,16 +1141,16 @@ fn render_operation_progress(
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             btn(ui, images.south);
-            ui.label("close");
+            ui.label("关闭");
         });
     } else if task.cancellable {
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             if task.cancellation_requested {
-                ui.label("cancelling...");
+                ui.label("正在取消…");
             } else {
                 btn(ui, images.east);
-                ui.label("cancel");
+                ui.label("取消");
             }
         });
     }
@@ -1150,7 +1173,7 @@ fn input_help_overlay(
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             modal_frame(tc).show(ui, |ui| {
-                ui.heading("Input Help");
+                ui.heading("操作帮助");
                 ui.add_space(8.0);
                 ui.horizontal_top(|ui| {
                     mapping_grid_left(ui, images);
@@ -1161,9 +1184,9 @@ fn input_help_overlay(
                 ui.horizontal(|ui| {
                     ui.label("F1 /");
                     btn(ui, images.select);
-                    ui.label("toggles this overlay  · Esc /");
+                    ui.label("切换帮助  · Esc /");
                     btn(ui, images.east);
-                    ui.label("closes it");
+                    ui.label("关闭");
                 });
             });
         });
@@ -1175,34 +1198,45 @@ fn mapping_grid_left(ui: &mut egui::Ui, images: &ButtonImages) {
         .spacing([18.0, 8.0])
         .striped(true)
         .show(ui, |ui| {
-            ui.strong("Action");
-            ui.strong("Keyboard");
-            ui.strong("Gamepad");
+            ui.strong("操作");
+            ui.strong("键盘");
+            ui.strong("手柄");
             ui.end_row();
 
-            mapping_row_img(ui, "Move selection", "Up / Down", |ui| {
+            mapping_row_img(ui, "移动光标", "Up / Down", |ui| {
                 btn(ui, images.dpad_up);
                 btn(ui, images.dpad_down);
             });
-            mapping_row_img(ui, "Page up / down", "Page Up / Down", |ui| {
+            mapping_row_img(ui, "上下翻页", "Page Up / Down", |ui| {
                 btn(ui, images.lb);
                 btn(ui, images.rb);
             });
-            mapping_row(ui, "Jump to start / end", "Home / End", "—");
-            mapping_row_img(ui, "Switch pane", "Tab", |ui| {
+            mapping_row(ui, "首项／末项", "Home / End", "—");
+            mapping_row_img(ui, "切换窗格", "Tab", |ui| {
                 btn(ui, images.dpad_left);
                 btn(ui, images.dpad_right);
             });
-            mapping_row_img(ui, "Parent folder", "Backspace", |ui| btn(ui, images.east));
-            mapping_row_img(ui, "Open / confirm", "Enter", |ui| btn(ui, images.south));
-            mapping_row_img(ui, "Cancel / back", "Esc", |ui| btn(ui, images.east));
-            mapping_row_img(ui, "Toggle mark", "Space", |ui| btn(ui, images.west));
-            mapping_row_img(ui, "Rename", "F2", |ui| btn(ui, images.north));
-            mapping_row_img(ui, "Copy to other pane", "F5", |ui| btn(ui, images.north));
-            mapping_row_img(ui, "Move to other pane", "F6", |ui| btn(ui, images.north));
-            mapping_row_img(ui, "Create folder", "F7", |ui| btn(ui, images.north));
-            mapping_row_img(ui, "Create file", "Ctrl+N", |ui| btn(ui, images.north));
-            mapping_row_img(ui, "Create text file", "Ctrl+T", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "上级目录", "Backspace", |ui| {
+                ui.label("长按");
+                btn(ui, images.east);
+            });
+            mapping_row_img(ui, "前进", "Alt + →", |ui| {
+                ui.label("RT +");
+                btn(ui, images.east);
+            });
+            mapping_row_img(ui, "打开／确认", "Enter", |ui| btn(ui, images.south));
+            mapping_row_img(ui, "取消／短按后退", "Esc", |ui| {
+                btn(ui, images.east)
+            });
+            mapping_row_img(ui, "切换标记", "Space", |ui| btn(ui, images.west));
+            mapping_row_img(ui, "重命名", "F2", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "复制到另一栏", "F5", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "移动到另一栏", "F6", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "新建文件夹", "F7", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "新建文件", "Ctrl+N", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "新建文本文件", "Ctrl+T", |ui| {
+                btn(ui, images.north)
+            });
         });
 }
 
@@ -1212,36 +1246,38 @@ fn mapping_grid_right(ui: &mut egui::Ui, images: &ButtonImages) {
         .spacing([18.0, 8.0])
         .striped(true)
         .show(ui, |ui| {
-            ui.strong("Action");
-            ui.strong("Keyboard");
-            ui.strong("Gamepad");
+            ui.strong("操作");
+            ui.strong("键盘");
+            ui.strong("手柄");
             ui.end_row();
 
-            mapping_row_img(ui, "Delete", "F8 / Delete", |ui| btn(ui, images.north));
-            mapping_row_img(ui, "Refresh", "Ctrl+R", |ui| btn(ui, images.north));
-            mapping_row_img(ui, "Command menu", "F9", |ui| btn(ui, images.north));
-            mapping_row_img(ui, "Favourites", "F3 / Ctrl+D", |ui| btn(ui, images.l3));
-            mapping_row_img(ui, "Servers (FTP)", "Ctrl+F", |ui| btn(ui, images.r3));
-            mapping_row_img(ui, "List: add / remove", "Insert / Delete", |ui| {
+            mapping_row_img(ui, "删除", "F8 / Delete", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "刷新", "Ctrl+R", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "操作菜单", "F9", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "收藏夹", "F3 / Ctrl+D", |ui| btn(ui, images.l3));
+            mapping_row_img(ui, "服务器（FTP）", "Ctrl+F", |ui| btn(ui, images.r3));
+            mapping_row_img(ui, "列表添加／移除", "Insert / Delete", |ui| {
                 btn(ui, images.north);
                 btn(ui, images.west);
             });
-            mapping_row_img(ui, "Settings", "F10", |ui| btn(ui, images.start));
-            mapping_row_img(ui, "Input help", "F1", |ui| btn(ui, images.select));
-            mapping_row_img(ui, "OSK: navigate", "Arrow keys", |ui| {
+            mapping_row_img(ui, "设置", "F10", |ui| btn(ui, images.start));
+            mapping_row_img(ui, "操作帮助", "F1", |ui| btn(ui, images.select));
+            mapping_row_img(ui, "软键盘导航", "方向键", |ui| {
                 btn(ui, images.dpad_all)
             });
-            mapping_row_img(ui, "OSK: press key", "Type normally", |ui| {
+            mapping_row_img(ui, "软键盘按键", "直接输入", |ui| {
                 btn(ui, images.south)
             });
-            mapping_row_img(ui, "OSK: backspace", "Backspace", |ui| btn(ui, images.west));
-            mapping_row_img(ui, "OSK: symbols layer", "—", |ui| btn(ui, images.north));
-            mapping_row_img(ui, "OSK: cursor left / right", "← →", |ui| {
+            mapping_row_img(ui, "软键盘退格", "Backspace", |ui| {
+                btn(ui, images.west)
+            });
+            mapping_row_img(ui, "软键盘符号", "—", |ui| btn(ui, images.north));
+            mapping_row_img(ui, "软键盘移动光标", "← →", |ui| {
                 btn(ui, images.lb);
                 btn(ui, images.rb);
             });
-            mapping_row_img(ui, "OSK: submit", "Enter", |ui| btn(ui, images.start));
-            mapping_row_img(ui, "OSK: cancel", "Esc", |ui| btn(ui, images.east));
+            mapping_row_img(ui, "软键盘提交", "Enter", |ui| btn(ui, images.start));
+            mapping_row_img(ui, "软键盘取消", "Esc", |ui| btn(ui, images.east));
         });
 }
 
@@ -1291,13 +1327,13 @@ fn mapping_row_img(
 fn gamepad_hint_move_select_cancel(ui: &mut egui::Ui, images: &ButtonImages) {
     ui.horizontal(|ui| {
         btn(ui, images.dpad_all);
-        ui.label("move");
+        ui.label("移动");
         ui.label(" · ");
         btn(ui, images.south);
-        ui.label("select");
+        ui.label("选择");
         ui.label(" · ");
         btn(ui, images.east);
-        ui.label("cancel");
+        ui.label("取消");
     });
 }
 
@@ -1315,20 +1351,17 @@ fn render_transfer_conflict(
     tc: &ThemeColors,
 ) {
     let verb = match conflict.kind {
-        crate::tasks::TaskKind::Copy => "Copy",
-        crate::tasks::TaskKind::Move => "Move",
-        _ => "Transfer",
+        crate::tasks::TaskKind::Copy => "复制",
+        crate::tasks::TaskKind::Move => "移动",
+        _ => "传输",
     };
-    ui.heading(format!("{verb}: Item Already Exists"));
-    ui.label(format!(
-        "{} item(s) already exist in the target folder:",
-        conflict.conflicts.len()
-    ));
+    ui.heading(format!("{verb}：项目已存在"));
+    ui.label(format!("目标文件夹已存在 {} 项", conflict.conflicts.len()));
     ui.label(conflict.conflict_examples());
     ui.add_space(8.0);
-    ui.label("Overwrite the existing item(s) or cancel?");
+    ui.label("是否覆盖已有项目？");
     ui.add_space(8.0);
-    for (index, label) in ["Overwrite", "Cancel"].iter().enumerate() {
+    for (index, label) in ["覆盖", "取消"].iter().enumerate() {
         let focused = index == conflict.focused_index;
         let mut button = egui::Button::new(*label);
         if focused {

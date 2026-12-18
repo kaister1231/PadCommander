@@ -22,7 +22,7 @@ pub enum ControllerOverride {
 impl ControllerOverride {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Auto",
+            Self::Auto => "自动",
             Self::Xbox => "Xbox",
             Self::PlayStation4 => "PS4",
             Self::PlayStation5 => "PS5",
@@ -61,8 +61,8 @@ pub enum Theme {
 impl Theme {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Dark",
-            Self::Light => "Light",
+            Self::Dark => "深色",
+            Self::Light => "浅色",
         }
     }
 
@@ -80,6 +80,10 @@ impl Theme {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default = "default_font_size")]
+    pub font_size: u8,
+    #[serde(default)]
+    pub bold_text: bool,
     #[serde(default)]
     pub programs: Vec<crate::external::Program>,
     pub ui_scale: f32,
@@ -105,6 +109,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             programs: vec![],
+            font_size: default_font_size(),
+            bold_text: false,
             ui_scale: 1.0,
             use_recycle_bin: true,
             show_hidden_files: false,
@@ -120,6 +126,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn sanitize(mut self) -> Self {
+        self.font_size = self.font_size.clamp(14, 20);
         self.ui_scale = clamp_ui_scale(self.ui_scale);
         self.favourites.sort();
         self.favourites.dedup();
@@ -127,6 +134,9 @@ impl Settings {
     }
 }
 
+fn default_font_size() -> u8 {
+    16
+}
 fn default_use_recycle_bin() -> bool {
     true
 }
@@ -175,6 +185,8 @@ mod tests {
     fn settings_round_trip_serializes_all_persistent_fields() {
         let settings = Settings {
             programs: vec![],
+            font_size: default_font_size(),
+            bold_text: false,
             ui_scale: 1.4,
             use_recycle_bin: false,
             show_hidden_files: true,
@@ -217,6 +229,8 @@ mod tests {
     fn sanitize_clamps_scale_and_deduplicates_favourites() {
         let settings = Settings {
             programs: vec![],
+            font_size: default_font_size(),
+            bold_text: false,
             ui_scale: 99.0,
             use_recycle_bin: true,
             show_hidden_files: false,

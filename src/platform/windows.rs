@@ -5,7 +5,7 @@ use windows_sys::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, SHFILEOPSTRUCTW, SHFileOperationW,
 };
 
-pub const ROOTS_LABEL: &str = "This PC";
+pub const ROOTS_LABEL: &str = "此电脑";
 pub const SUPPORTS_SHORTCUTS: bool = true;
 
 pub fn home_dir() -> Option<PathBuf> {
@@ -22,7 +22,7 @@ pub fn config_dir() -> PathBuf {
     env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(env::temp_dir)
-        .join("PadCommander")
+        .join("PadCommander-Legion-ZH")
 }
 
 pub fn logical_drive_roots() -> Vec<PathBuf> {
@@ -276,16 +276,42 @@ pub fn run_builtin(
     }
     let first = paths.first().ok_or("未选择文件")?;
     let source = first.parent().ok_or("源目录无效")?;
-    if op == Operation::Compress {
+    if matches!(
+        op,
+        Operation::Compress | Operation::CompressOther | Operation::CompressFolder
+    ) {
+        let directory = match op {
+            Operation::CompressOther => other.to_owned(),
+            _ => source.to_owned(),
+        };
+        if !directory.is_absolute() || !directory.is_dir() {
+            return Err("压缩目录不可用".into());
+        }
+        let target = directory.canonicalize().map_err(|e| e.to_string())?;
+        for path in paths {
+            if target.starts_with(path.canonicalize().map_err(|e| e.to_string())?) {
+                return Err("压缩目标不能位于所选目录内".into());
+            }
+        }
         let mut name = first.file_name().ok_or("无效文件名")?.to_owned();
         name.push(".rar");
-        let destination = source.join(name);
+        let publish_folder = op == Operation::CompressFolder;
+        let destination = if publish_folder {
+            first.with_extension("")
+        } else {
+            directory.join(&name)
+        };
         if destination.exists() {
             return Err(format!("目标已存在：{}", destination.display()));
         }
         // WinRAR 'a' updates existing archives. Publish a newly built archive without replacing anything.
-        let staging = tempfile::tempdir_in(source).map_err(|e| e.to_string())?;
-        let archive = staging.path().join("output.rar");
+        let staging = tempfile::tempdir_in(&directory).map_err(|e| e.to_string())?;
+        let archive = staging.path().join(name);
+        let publish = if publish_folder {
+            staging.path()
+        } else {
+            archive.as_path()
+        };
         reporter.progress(ProgressSnapshot {
             current_file: Some(destination.display().to_string()),
             total_items: Some(paths.len() as u64),
@@ -301,7 +327,7 @@ pub fn run_builtin(
         // SAFETY: Both UTF-16 buffers are NUL-terminated and live through the call.
         let moved = unsafe {
             windows_sys::Win32::Storage::FileSystem::MoveFileW(
-                wide_null(&archive).as_ptr(),
+                wide_null(publish).as_ptr(),
                 wide_null(&destination).as_ptr(),
             )
         };
@@ -349,4 +375,12 @@ fn run_rar(command: &mut Command) -> Result<(), String> {
     } else {
         Err(format!("WinRAR 操作未完成：{status}"))
     }
+}
+
+pub fn system_chinese_font() -> Option<eframe::egui::FontData> {
+    let fonts = PathBuf::from(env::var_os("SystemRoot")?).join("Fonts");
+    ["msyh.ttc", "simsun.ttc"]
+        .into_iter()
+        .find_map(|file| std::fs::read(fonts.join(file)).ok())
+        .map(eframe::egui::FontData::from_owned)
 }

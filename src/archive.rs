@@ -111,10 +111,8 @@ impl ArchiveFormat {
             Some("zip") => Ok(Self::Zip),
             Some("rar") => Ok(Self::Rar),
             Some("7z") => Ok(Self::SevenZip),
-            Some(extension) => Err(format!(
-                "Unsupported archive type .{extension}. Supported types are .zip, .rar, and .7z."
-            )),
-            None => Err("Archive name must end in .zip, .rar, or .7z.".to_owned()),
+            Some(extension) => Err(format!("不支持 .{extension}，请选择 .zip、.rar 或 .7z")),
+            None => Err("压缩包名称必须以 .zip、.rar 或 .7z 结尾".to_owned()),
         }
     }
 }
@@ -136,7 +134,7 @@ fn zip_create_archive(
     };
 
     reporter.progress(ProgressSnapshot {
-        current_file: Some(format!("Creating {}", plan.archive_path.display())),
+        current_file: Some(format!("正在创建 {}", plan.archive_path.display())),
         total_bytes: Some(plan.totals.bytes),
         total_items: Some(plan.totals.items),
         ..ProgressSnapshot::default()
@@ -150,7 +148,7 @@ fn zip_create_archive(
         Ok(file) => file,
         Err(error) => {
             return TaskOutcome::Failed(format!(
-                "Cannot create {}: {error}",
+                "无法创建 {}: {error}",
                 plan.archive_path.display()
             ));
         }
@@ -168,9 +166,7 @@ fn zip_create_archive(
         let result = if item.is_directory {
             writer
                 .add_directory(&item.archive_name, zip_file_options())
-                .map_err(|error| {
-                    format!("Cannot add {} to archive: {error}", item.source.display())
-                })
+                .map_err(|error| format!("无法将 {} 加入压缩包：{error}", item.source.display()))
         } else {
             zip_add_file(&reporter, &mut tracker, &mut writer, item)
         };
@@ -186,10 +182,7 @@ fn zip_create_archive(
 
     if let Err(error) = writer.finish() {
         let _ = fs::remove_file(&plan.archive_path);
-        return TaskOutcome::Failed(format!(
-            "Cannot finish {}: {error}",
-            plan.archive_path.display()
-        ));
+        return TaskOutcome::Failed(format!("无法完成 {}：{error}", plan.archive_path.display()));
     }
 
     TaskOutcome::Succeeded(TaskCompletionData {
@@ -210,30 +203,27 @@ fn zip_add_file<W: Write + io::Seek>(
 ) -> Result<(), String> {
     writer
         .start_file(&item.archive_name, zip_file_options())
-        .map_err(|error| format!("Cannot add {} to archive: {error}", item.source.display()))?;
+        .map_err(|error| format!("无法将 {} 加入压缩包：{error}", item.source.display()))?;
 
     let mut input = fs::File::open(&item.source)
-        .map_err(|error| format!("Cannot open {}: {error}", item.source.display()))?;
+        .map_err(|error| format!("无法打开 {}: {error}", item.source.display()))?;
     let mut buffer = [0u8; 64 * 1024];
 
     loop {
         if reporter.is_cancelled() {
-            return Err("Task cancelled.".to_owned());
+            return Err("任务已取消。".to_owned());
         }
 
         let bytes_read = input
             .read(&mut buffer)
-            .map_err(|error| format!("Cannot read {}: {error}", item.source.display()))?;
+            .map_err(|error| format!("无法读取 {}: {error}", item.source.display()))?;
         if bytes_read == 0 {
             break;
         }
 
-        writer.write_all(&buffer[..bytes_read]).map_err(|error| {
-            format!(
-                "Cannot write {} into archive: {error}",
-                item.source.display()
-            )
-        })?;
+        writer
+            .write_all(&buffer[..bytes_read])
+            .map_err(|error| format!("无法写入 {} into archive: {error}", item.source.display()))?;
         tracker.add_bytes(bytes_read as u64);
         reporter.progress(tracker.snapshot(&item.source));
     }
@@ -261,7 +251,7 @@ struct ProgressWriter<'a, W: Write> {
 impl<W: Write> Write for ProgressWriter<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if self.reporter.is_cancelled() {
-            return Err(io::Error::other("Task cancelled."));
+            return Err(io::Error::other("任务已取消。"));
         }
         let n = self.inner.write(buf)?;
         self.tracker.add_bytes(n as u64);
@@ -282,7 +272,7 @@ fn unarc_extract_plan(
 ) -> Result<UnarcExtractPlan, String> {
     let open_options = unarc_options(password);
     let mut archive = UnarcFormat::open_path_with_options(archive_path, open_options)
-        .map_err(|error| format!("Cannot open {}: {error}", archive_path.display()))?;
+        .map_err(|error| format!("无法打开 {}: {error}", archive_path.display()))?;
 
     let mut entries = Vec::new();
     let mut total_bytes = 0u64;
@@ -294,7 +284,7 @@ fn unarc_extract_plan(
             Err(error) => {
                 return Err(unarc_error(
                     &error.to_string(),
-                    &format!("Cannot read {}.", archive_path.display()),
+                    &format!("无法读取 {}.", archive_path.display()),
                 ));
             }
         };
@@ -312,7 +302,7 @@ fn unarc_extract_plan(
     }
 
     if entries.is_empty() {
-        return Err("Archive contains no extractable entries.".to_owned());
+        return Err("压缩包中没有可解压的项目".to_owned());
     }
 
     // Some archive formats (e.g. 7z) store directory entries without trailing slashes,
@@ -363,7 +353,7 @@ fn unarc_extract_archive(
     };
 
     reporter.progress(ProgressSnapshot {
-        current_file: Some(format!("Extracting {}", archive_path.display())),
+        current_file: Some(format!("正在解压 {}", archive_path.display())),
         total_bytes: Some(plan.total_bytes),
         total_items: Some(plan.entries.len() as u64),
         ..ProgressSnapshot::default()
@@ -376,7 +366,7 @@ fn unarc_extract_archive(
         Ok(archive) => archive,
         Err(error) => {
             destination_cleanup.clean_up(&destination);
-            return TaskOutcome::Failed(format!("Cannot open {}: {error}", archive_path.display()));
+            return TaskOutcome::Failed(format!("无法打开 {}: {error}", archive_path.display()));
         }
     };
 
@@ -392,10 +382,7 @@ fn unarc_extract_archive(
             Ok(None) => break,
             Err(error) => {
                 destination_cleanup.clean_up(&destination);
-                return TaskOutcome::Failed(unarc_error(
-                    &error.to_string(),
-                    "Cannot read archive entry.",
-                ));
+                return TaskOutcome::Failed(unarc_error(&error.to_string(), "无法读取压缩包条目"));
             }
         };
 
@@ -413,7 +400,7 @@ fn unarc_extract_archive(
             if let Err(error) = fs::create_dir_all(&plan_entry.output_path) {
                 destination_cleanup.clean_up(&destination);
                 return TaskOutcome::Failed(format!(
-                    "Cannot create {}: {error}",
+                    "无法创建 {}: {error}",
                     plan_entry.output_path.display()
                 ));
             }
@@ -425,7 +412,7 @@ fn unarc_extract_archive(
         if let Some(parent) = plan_entry.output_path.parent() {
             if let Err(error) = fs::create_dir_all(parent) {
                 destination_cleanup.clean_up(&destination);
-                return TaskOutcome::Failed(format!("Cannot create {}: {error}", parent.display()));
+                return TaskOutcome::Failed(format!("无法创建 {}: {error}", parent.display()));
             }
         }
 
@@ -446,7 +433,7 @@ fn unarc_extract_archive(
             Err(error) => {
                 destination_cleanup.clean_up(&destination);
                 return TaskOutcome::Failed(format!(
-                    "Cannot create {}: {error}",
+                    "无法创建 {}: {error}",
                     plan_entry.output_path.display()
                 ));
             }
@@ -467,12 +454,12 @@ fn unarc_extract_archive(
             Err(error) => {
                 destination_cleanup.clean_up(&destination);
                 let msg = error.to_string();
-                if msg.contains("Task cancelled.") {
+                if msg.contains("任务已取消。") {
                     return TaskOutcome::Cancelled;
                 }
                 return TaskOutcome::Failed(unarc_error(
                     &msg,
-                    &format!("Cannot extract {}.", plan_entry.output_path.display()),
+                    &format!("无法解压 {}", plan_entry.output_path.display()),
                 ));
             }
         }
@@ -524,7 +511,7 @@ fn unarc_error(output: &str, fallback: &str) -> String {
         || lower.contains("mac")
         || lower.contains("integrity")
     {
-        "Incorrect password or the archive is corrupted.".to_owned()
+        "密码错误或压缩包损坏".to_owned()
     } else if output.trim().is_empty() {
         fallback.to_owned()
     } else {
@@ -547,25 +534,19 @@ fn external_create_archive(
         ExternalArchiveFormat::SevenZip => match find_command(&["7z", "7za", "7zz"]) {
             Some(tool) => tool,
             None => {
-                return TaskOutcome::Failed(
-                    "7z archive creation requires 7-Zip (7z.exe, 7za.exe, or 7zz.exe) on PATH."
-                        .to_owned(),
-                );
+                return TaskOutcome::Failed("请先将 7-Zip 命令行工具添加到 PATH".to_owned());
             }
         },
         ExternalArchiveFormat::Rar => match find_command(&["rar"]) {
             Some(tool) => tool,
             None => {
-                return TaskOutcome::Failed(
-                    "RAR archive creation requires the WinRAR command line tool rar.exe on PATH."
-                        .to_owned(),
-                );
+                return TaskOutcome::Failed("请先将 WinRAR 的 rar.exe 添加到 PATH".to_owned());
             }
         },
     };
 
     reporter.progress(ProgressSnapshot {
-        current_file: Some(format!("Creating {}", plan.archive_path.display())),
+        current_file: Some(format!("正在创建 {}", plan.archive_path.display())),
         total_bytes: Some(plan.totals.bytes),
         total_items: Some(plan.roots.len() as u64),
         ..ProgressSnapshot::default()
@@ -580,16 +561,10 @@ fn external_create_archive(
         }
 
         let Some(parent) = root.source.parent() else {
-            return TaskOutcome::Failed(format!(
-                "Cannot determine parent for {}.",
-                root.source.display()
-            ));
+            return TaskOutcome::Failed(format!("无法确定 {} 的上级目录", root.source.display()));
         };
         let Some(file_name) = root.source.file_name() else {
-            return TaskOutcome::Failed(format!(
-                "Cannot determine name for {}.",
-                root.source.display()
-            ));
+            return TaskOutcome::Failed(format!("无法确定 {} 的名称", root.source.display()));
         };
 
         let mut args = Vec::<OsString>::new();
@@ -609,7 +584,7 @@ fn external_create_archive(
         let result = run_command_waiting(&reporter, &tool, &args, Some(parent));
         if let Err(error) = result {
             let _ = fs::remove_file(&plan.archive_path);
-            if error == "Task cancelled." {
+            if error == "任务已取消。" {
                 return TaskOutcome::Cancelled;
             }
             return TaskOutcome::Failed(error);
@@ -656,7 +631,7 @@ fn external_extract_archive(
     };
 
     reporter.progress(ProgressSnapshot {
-        current_file: Some(format!("Extracting {}", archive_path.display())),
+        current_file: Some(format!("正在解压 {}", archive_path.display())),
         total_items: Some(entries.len() as u64),
         ..ProgressSnapshot::default()
     });
@@ -677,7 +652,7 @@ fn external_extract_archive(
             item_count: items_done as usize,
             bytes_done: 0,
         }),
-        Err(error) if error == "Task cancelled." => {
+        Err(error) if error == "任务已取消。" => {
             destination_cleanup.clean_up(&destination);
             TaskOutcome::Cancelled
         }
@@ -703,16 +678,13 @@ fn seven_zip_list_entries(
         .arg(archive_path)
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| format!("Cannot run {}: {error}", tool.display()))?;
+        .map_err(|error| format!("无法运行 {}：{error}", tool.display()))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let combined = format!("{stdout}\n{stderr}");
     if !output.status.success() {
-        return Err(external_archive_error(
-            &combined,
-            "Cannot list archive entries.",
-        ));
+        return Err(external_archive_error(&combined, "无法列出压缩包内容"));
     }
 
     let mut in_entries = false;
@@ -732,7 +704,7 @@ fn seven_zip_list_entries(
     }
 
     if entries.is_empty() {
-        return Err("Archive contains no extractable entries.".to_owned());
+        return Err("压缩包中没有可解压的项目".to_owned());
     }
 
     Ok(entries)
@@ -750,7 +722,7 @@ fn run_command_with_output_progress(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("Cannot run {}: {error}", tool.display()))?;
+        .map_err(|error| format!("无法运行 {}：{error}", tool.display()))?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -787,7 +759,7 @@ fn run_command_with_output_progress(
             let _ = child.wait();
             join_reader(stdout_handle);
             join_reader(stderr_handle);
-            return Err("Task cancelled.".to_owned());
+            return Err("任务已取消。".to_owned());
         }
 
         match child.try_wait() {
@@ -795,7 +767,7 @@ fn run_command_with_output_progress(
                 join_reader(stdout_handle);
                 join_reader(stderr_handle);
                 reporter.progress(ProgressSnapshot {
-                    current_file: Some("Extraction complete".to_owned()),
+                    current_file: Some("解压完成".to_owned()),
                     items_done: total_items,
                     total_items: Some(total_items),
                     ..ProgressSnapshot::default()
@@ -814,7 +786,7 @@ fn run_command_with_output_progress(
             Err(error) => {
                 join_reader(stdout_handle);
                 join_reader(stderr_handle);
-                return Err(format!("Cannot wait for {}: {error}", tool.display()));
+                return Err(format!("等待 {} 失败：{error}", tool.display()));
             }
         }
     }
@@ -852,7 +824,7 @@ fn archive_progress_item(line: &str) -> Option<String> {
 fn external_archive_error(output: &str, fallback: &str) -> String {
     let lower = output.to_ascii_lowercase();
     if lower.contains("password") || lower.contains("encrypted") {
-        "This archive is password-protected. Enter the password and try again.".to_owned()
+        "此压缩包受密码保护，请输入密码后重试".to_owned()
     } else if output.trim().is_empty() {
         fallback.to_owned()
     } else {
@@ -875,13 +847,13 @@ fn run_command_waiting(
 
     let mut child = command
         .spawn()
-        .map_err(|error| format!("Cannot run {}: {error}", tool.display()))?;
+        .map_err(|error| format!("无法运行 {}：{error}", tool.display()))?;
 
     loop {
         if reporter.is_cancelled() {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Task cancelled.".to_owned());
+            return Err("任务已取消。".to_owned());
         }
 
         match child.try_wait() {
@@ -890,7 +862,7 @@ fn run_command_waiting(
                 return Err(format!("{} failed with status {status}.", tool.display()));
             }
             Ok(None) => thread::sleep(COMMAND_POLL_INTERVAL),
-            Err(error) => return Err(format!("Cannot wait for {}: {error}", tool.display())),
+            Err(error) => return Err(format!("等待 {} 失败：{error}", tool.display())),
         }
     }
 }
@@ -917,28 +889,25 @@ impl ArchiveCreatePlan {
 
     fn new_roots_only(sources: Vec<PathBuf>, archive_path: PathBuf) -> Result<Self, String> {
         if sources.is_empty() {
-            return Err("No items selected for compression.".to_owned());
+            return Err("请选择要压缩的项目".to_owned());
         }
 
         let parent = archive_path
             .parent()
-            .ok_or_else(|| format!("Cannot determine parent for {}.", archive_path.display()))?;
+            .ok_or_else(|| format!("无法确定 {} 的上级目录", archive_path.display()))?;
         if !parent.is_dir() {
-            return Err(format!(
-                "Target folder {} does not exist.",
-                parent.display()
-            ));
+            return Err(format!("目标目录 {} 不存在", parent.display()));
         }
         if archive_path.exists() {
-            return Err(format!("{} already exists.", archive_path.display()));
+            return Err(format!("{} 已存在", archive_path.display()));
         }
 
         let canonical_parent = parent
             .canonicalize()
-            .map_err(|error| format!("Cannot inspect {}: {error}", parent.display()))?;
+            .map_err(|error| format!("无法检查 {}：{error}", parent.display()))?;
         let archive_file_name = archive_path
             .file_name()
-            .ok_or_else(|| format!("Cannot determine name for {}.", archive_path.display()))?;
+            .ok_or_else(|| format!("无法确定 {} 的名称", archive_path.display()))?;
         let normalized_archive_path = canonical_parent.join(archive_file_name);
 
         let mut roots = Vec::new();
@@ -946,18 +915,18 @@ impl ArchiveCreatePlan {
         for source in sources {
             let file_name = source
                 .file_name()
-                .ok_or_else(|| format!("Cannot determine name for {}.", source.display()))?;
+                .ok_or_else(|| format!("无法确定 {} 的名称", source.display()))?;
             let archive_name = path_for_archive(file_name);
             let root_totals = archive_path_totals(&source)
-                .map_err(|error| format!("Cannot scan {}: {error}", source.display()))?;
+                .map_err(|error| format!("无法扫描 {}: {error}", source.display()))?;
 
             if source.is_dir() {
                 let canonical_source = source
                     .canonicalize()
-                    .map_err(|error| format!("Cannot inspect {}: {error}", source.display()))?;
+                    .map_err(|error| format!("无法检查 {}：{error}", source.display()))?;
                 if normalized_archive_path.starts_with(&canonical_source) {
                     return Err(format!(
-                        "Cannot create {} inside selected folder {}.",
+                        "无法创建 {} inside selected folder {}.",
                         normalized_archive_path.display(),
                         canonical_source.display()
                     ));
@@ -1002,7 +971,7 @@ fn collect_archive_items(
     items: &mut Vec<ArchiveItem>,
 ) -> Result<(), String> {
     let metadata = fs::symlink_metadata(source)
-        .map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
+        .map_err(|error| format!("无法读取 {}: {error}", source.display()))?;
 
     if metadata.is_dir() {
         items.push(ArchiveItem {
@@ -1012,10 +981,9 @@ fn collect_archive_items(
         });
 
         for entry in fs::read_dir(source)
-            .map_err(|error| format!("Cannot read {}: {error}", source.display()))?
+            .map_err(|error| format!("无法读取 {}: {error}", source.display()))?
         {
-            let entry =
-                entry.map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
+            let entry = entry.map_err(|error| format!("无法读取 {}: {error}", source.display()))?;
             let child_archive_name = format!(
                 "{}/{}",
                 archive_name.trim_end_matches('/'),
@@ -1030,7 +998,7 @@ fn collect_archive_items(
             is_directory: false,
         });
     } else {
-        return Err(format!("Unsupported file type: {}.", source.display()));
+        return Err(format!("不支持的文件类型：{}", source.display()));
     }
 
     Ok(())
@@ -1134,16 +1102,13 @@ fn prepare_extract_destination(destination: &Path) -> Result<ExtractDestinationC
 
     let parent = destination
         .parent()
-        .ok_or_else(|| format!("Cannot determine parent for {}.", destination.display()))?;
+        .ok_or_else(|| format!("无法确定 {} 的上级目录", destination.display()))?;
     if !parent.is_dir() {
-        return Err(format!(
-            "Target folder {} does not exist.",
-            parent.display()
-        ));
+        return Err(format!("目标目录 {} 不存在", parent.display()));
     }
 
     fs::create_dir(destination)
-        .map_err(|error| format!("Cannot create {}: {error}", destination.display()))?;
+        .map_err(|error| format!("无法创建 {}: {error}", destination.display()))?;
 
     Ok(ExtractDestinationCleanup::RemoveCreatedDirectory)
 }
@@ -1151,26 +1116,22 @@ fn prepare_extract_destination(destination: &Path) -> Result<ExtractDestinationC
 pub fn safe_archive_output_path(destination: &Path, entry_name: &str) -> Result<PathBuf, String> {
     let normalized = entry_name.replace('\\', "/");
     if normalized.starts_with('/') {
-        return Err(format!(
-            "Archive entry {entry_name} would escape the destination folder."
-        ));
+        return Err(format!("压缩包条目 {entry_name} 超出目标目录"));
     }
 
     let trimmed = normalized.trim_matches('/');
     if trimmed.is_empty() {
-        return Err("Archive entry has an empty path.".to_owned());
+        return Err("压缩包条目路径为空".to_owned());
     }
 
     let mut output = destination.to_path_buf();
     for segment in trimmed.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(format!(
-                "Archive entry {entry_name} would escape the destination folder."
-            ));
+            return Err(format!("压缩包条目 {entry_name} 超出目标目录"));
         }
         if segment.contains(':') {
             return Err(format!(
-                "Archive entry {entry_name} uses an unsupported Windows path."
+                "压缩包条目 {entry_name} 使用了不支持的 Windows 路径"
             ));
         }
 
@@ -1181,9 +1142,7 @@ pub fn safe_archive_output_path(destination: &Path, entry_name: &str) -> Result<
                 Component::ParentDir | Component::RootDir | Component::Prefix(_)
             )
         }) {
-            return Err(format!(
-                "Archive entry {entry_name} would escape the destination folder."
-            ));
+            return Err(format!("压缩包条目 {entry_name} 超出目标目录"));
         }
 
         output.push(segment);
@@ -1206,7 +1165,9 @@ fn find_command(names: &[&str]) -> Option<PathBuf> {
 }
 
 fn command_candidates(directory: &Path, name: &str) -> Vec<PathBuf> {
-    let mut candidates = vec![directory.join(name)];
+    let candidates = vec![directory.join(name)];
+    #[cfg(windows)]
+    let mut candidates = candidates;
 
     #[cfg(windows)]
     {
@@ -1252,7 +1213,7 @@ mod tests {
 
         let error = safe_archive_output_path(&root, "../outside.txt").expect_err("unsafe path");
 
-        assert!(error.contains("escape"));
+        assert!(error.contains("超出目标目录"));
     }
 
     #[test]
@@ -1262,7 +1223,7 @@ mod tests {
         let error =
             safe_archive_output_path(&root, r"C:\Windows\win.ini").expect_err("unsafe path");
 
-        assert!(error.contains("Windows path"));
+        assert!(error.contains("Windows 路径"));
     }
 
     #[test]
@@ -1271,6 +1232,6 @@ mod tests {
 
         let error = safe_archive_output_path(&root, "/absolute/file.txt").expect_err("unsafe path");
 
-        assert!(error.contains("empty path") || error.contains("escape"));
+        assert!(error.contains("路径为空") || error.contains("超出目标目录"));
     }
 }

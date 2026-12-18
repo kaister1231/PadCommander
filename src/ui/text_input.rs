@@ -21,7 +21,7 @@ pub fn show(
         return;
     };
 
-    let tc = ThemeColors::for_theme(state.settings.theme);
+    let tc = ThemeColors::for_settings(&state.settings);
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::new("text_input_scrim"),
@@ -65,7 +65,7 @@ fn text_input_dialog(
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(&dialog.title)
-                .font(theme::bold(22.0))
+                .font(tc.bold(22.0))
                 .color(tc.text),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -87,13 +87,13 @@ fn text_input_dialog(
     ui.horizontal(|ui| {
         ui.set_height(40.0);
         let hints: [(&[_], &str); 7] = [
-            (&[images.dpad_all], "Move"),
-            (&[images.south], "Type"),
-            (&[images.east], "Cancel"),
-            (&[images.west], "Backspace"),
-            (&[images.north], "Symbols"),
-            (&[images.lb, images.rb], "Cursor"),
-            (&[images.start], "Done"),
+            (&[images.dpad_all], "移动"),
+            (&[images.south], "输入"),
+            (&[images.east], "取消"),
+            (&[images.west], "退格"),
+            (&[images.north], "符号"),
+            (&[images.lb, images.rb], "光标"),
+            (&[images.start], "完成"),
         ];
         for (glyphs, label) in hints {
             for glyph in glyphs {
@@ -165,9 +165,9 @@ fn layer_indicator(ui: &mut egui::Ui, layer: KeyboardLayer, tc: &ThemeColors) {
             ] {
                 let active = layer == this_layer;
                 let (fill, color, font) = if active {
-                    (tc.accent, tc.on_accent, theme::bold(13.0))
+                    (tc.accent, tc.on_accent, tc.bold(13.0))
                 } else {
-                    (egui::Color32::TRANSPARENT, tc.muted, theme::regular(13.0))
+                    (egui::Color32::TRANSPARENT, tc.muted, tc.regular(13.0))
                 };
                 egui::Frame::new()
                     .fill(fill)
@@ -219,10 +219,10 @@ fn key_button(
         (tc.key_fn, tc.muted)
     };
     let font = match (focused || key == OnScreenKey::Confirm, is_text) {
-        (true, true) => theme::bold(20.0),
-        (false, true) => theme::regular(20.0),
-        (true, false) => theme::bold(15.0),
-        (false, false) => theme::regular(15.0),
+        (true, true) => tc.bold(20.0),
+        (false, true) => tc.regular(20.0),
+        (true, false) => tc.bold(15.0),
+        (false, false) => tc.regular(15.0),
     };
     let stroke = if focused {
         egui::Stroke::new(2.5_f32, tc.focused_stroke)
@@ -260,11 +260,11 @@ fn action_for_key(key: OnScreenKey) -> TextInputAction {
 
 fn key_label(key: OnScreenKey) -> &'static str {
     match key {
-        OnScreenKey::Backspace => "Backspace",
+        OnScreenKey::Backspace => "退格",
         OnScreenKey::CursorLeft => "◀",
         OnScreenKey::CursorRight => "▶",
         OnScreenKey::Symbols => "#+=",
-        OnScreenKey::Confirm => "Done",
+        OnScreenKey::Confirm => "完成",
         _ => key.label(),
     }
 }

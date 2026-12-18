@@ -9,7 +9,7 @@ use crate::{
     ui::button_images::{ButtonImages, ControllerType},
 };
 
-pub const APP_TITLE: &str = "PadCommander";
+pub const APP_TITLE: &str = "PadCommander 掌机版";
 
 pub struct PadCommanderApp {
     state: AppState,
@@ -21,7 +21,7 @@ impl PadCommanderApp {
         let state = AppState::new();
         apply_ui_scale(&cc.egui_ctx, state.settings.ui_scale);
         crate::theme::install_fonts(&cc.egui_ctx);
-        configure_visuals(&cc.egui_ctx, state.settings.theme);
+        configure_visuals(&cc.egui_ctx, &state.settings);
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
         Self {
@@ -47,7 +47,7 @@ impl eframe::App for PadCommanderApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         apply_ui_scale(&ctx, self.state.settings.ui_scale);
-        configure_visuals(&ctx, self.state.settings.theme);
+        configure_visuals(&ctx, &self.state.settings);
         self.state.poll_tasks();
 
         let actions = self.input_manager.collect_actions(
@@ -81,12 +81,17 @@ impl eframe::App for PadCommanderApp {
     }
 }
 
-fn apply_ui_scale(ctx: &egui::Context, ui_scale: f32) {
-    ctx.set_pixels_per_point(ui_scale.max(0.5));
+pub(crate) fn apply_ui_scale(ctx: &egui::Context, ui_scale: f32) {
+    // Keep the same logical workspace on a 1280x800 handheld at any OS DPI.
+    let pixels = ctx.content_rect().size() * ctx.pixels_per_point();
+    let fit = (pixels.x / 1280.).min(pixels.y / 800.).max(1.);
+    let native = ctx.native_pixels_per_point().unwrap_or(1.);
+    ctx.set_pixels_per_point(native.min(fit) * ui_scale);
 }
 
-fn configure_visuals(ctx: &egui::Context, theme: Theme) {
-    let tc = ThemeColors::for_theme(theme);
+pub(crate) fn configure_visuals(ctx: &egui::Context, settings: &crate::settings::Settings) {
+    let theme = settings.theme;
+    let tc = ThemeColors::for_settings(settings);
     let mut visuals = match theme {
         Theme::Dark => egui::Visuals::dark(),
         Theme::Light => egui::Visuals::light(),
@@ -113,5 +118,5 @@ fn configure_visuals(ctx: &egui::Context, theme: Theme) {
     visuals.widgets.hovered.bg_fill = tc.line;
     visuals.widgets.hovered.weak_bg_fill = tc.line;
     ctx.set_visuals(visuals);
-    ctx.all_styles_mut(crate::theme::configure_text_styles);
+    ctx.all_styles_mut(|style| tc.configure_text_styles(style));
 }

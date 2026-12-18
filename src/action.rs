@@ -45,6 +45,8 @@ pub enum CommanderAction {
     OpenFocusedFavourite,
     FocusFavourite(usize),
     FocusDecompressOption(usize),
+    ChangeFontSize(i8),
+    ToggleBold,
     IncreaseUiScale,
     DecreaseUiScale,
     AdjustFocusedSettingLeft,

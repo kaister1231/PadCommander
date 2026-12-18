@@ -5,7 +5,7 @@ use crate::{
     state::{
         AppState, FileEntry, FileEntryKind, PaneLoadState, PaneSide, PaneSortOrder, PaneState,
     },
-    theme::{self, ThemeColors},
+    theme::ThemeColors,
     ui::icons,
 };
 
@@ -33,7 +33,7 @@ const DATA_FONT_SIZE: f32 = 12.0;
 const CAPS_FONT_SIZE: f32 = 10.5;
 
 pub fn show(ui: &mut egui::Ui, state: &AppState, actions: &mut Vec<CommanderAction>) {
-    let tc = ThemeColors::for_theme(state.settings.theme);
+    let tc = ThemeColors::for_settings(&state.settings);
     ui.spacing_mut().item_spacing.x = PANE_GAP;
     ui.columns(2, |columns| {
         pane(
@@ -118,8 +118,8 @@ fn paint_header(
     let mut right = rect.right() - PANE_PADDING;
 
     let tag = match side {
-        PaneSide::Left => "LEFT",
-        PaneSide::Right => "RIGHT",
+        PaneSide::Left => "左栏",
+        PaneSide::Right => "右栏",
     };
     let (tag_fill, tag_text) = if is_active {
         (tc.accent, tc.on_accent)
@@ -130,7 +130,7 @@ fn paint_header(
         painter,
         egui::pos2(left, center_y),
         tag,
-        theme::bold(CAPS_FONT_SIZE),
+        tc.bold(CAPS_FONT_SIZE),
         tag_text,
         tag_fill,
         egui::vec2(7.0, 4.0),
@@ -140,7 +140,7 @@ fn paint_header(
     let marked = pane.marked_summary();
     if marked.count > 0 {
         // Folders have no known size, so only show a total when some files contribute to it.
-        let mut text = format!("{} marked", marked.count);
+        let mut text = format!("已标记 {} 项", marked.count);
         if marked.total_size > 0 {
             text.push_str(" · ");
             text.push_str(&FileEntry::size_value_label(marked.total_size));
@@ -148,7 +148,7 @@ fn paint_header(
                 text.push('+');
             }
         }
-        let galley = painter.layout_no_wrap(text, theme::bold(12.5), tc.mark);
+        let galley = painter.layout_no_wrap(text, tc.bold(12.5), tc.mark);
         let pill_width = galley.size().x + 16.0 + 6.0 + 18.0;
         let pill_rect = egui::Rect::from_min_size(
             egui::pos2(right - pill_width, center_y - 13.0),
@@ -171,7 +171,7 @@ fn paint_header(
             painter,
             egui::pos2(left, center_y),
             &drive,
-            theme::mono(DATA_FONT_SIZE),
+            tc.regular(DATA_FONT_SIZE),
             tc.muted,
             tc.chip,
             egui::vec2(8.0, 4.0),
@@ -203,13 +203,13 @@ fn paint_breadcrumb(
         .enumerate()
         .map(|(index, crumb)| {
             if index == last_index {
-                painter.layout_no_wrap(crumb.clone(), theme::bold(NAME_FONT_SIZE), tc.text)
+                painter.layout_no_wrap(crumb.clone(), tc.bold(NAME_FONT_SIZE), tc.text)
             } else {
-                painter.layout_no_wrap(crumb.clone(), theme::regular(NAME_FONT_SIZE), tc.muted)
+                painter.layout_no_wrap(crumb.clone(), tc.regular(NAME_FONT_SIZE), tc.muted)
             }
         })
         .collect();
-    let ellipsis = painter.layout_no_wrap("…".to_owned(), theme::regular(NAME_FONT_SIZE), tc.muted);
+    let ellipsis = painter.layout_no_wrap("…".to_owned(), tc.regular(NAME_FONT_SIZE), tc.muted);
 
     // Drop leading crumbs (replacing them with "…") until the rest fits.
     let mut first = 0;
@@ -258,7 +258,7 @@ fn paint_breadcrumb(
                     egui::pos2(x + remaining, center_y + 12.0),
                 ),
                 &crumbs[index],
-                theme::bold(NAME_FONT_SIZE),
+                tc.bold(NAME_FONT_SIZE),
                 tc.text,
             );
         } else {
@@ -286,7 +286,7 @@ fn paint_column_header(
     tc: &ThemeColors,
 ) {
     let content = rect.shrink2(egui::vec2(LIST_INSET + ROW_PADDING, 0.0));
-    let columns = RowColumns::new(content);
+    let columns = RowColumns::new(content, tc);
     let center_y = rect.center().y;
 
     let (sorted_column, ascending) = match sort_order {
@@ -301,19 +301,19 @@ fn paint_column_header(
     for (column, label, x, align) in [
         (
             SortColumn::Name,
-            "NAME",
+            "名称",
             columns.name_x,
             egui::Align2::LEFT_CENTER,
         ),
         (
             SortColumn::Size,
-            "SIZE",
+            "大小",
             columns.size_right,
             egui::Align2::RIGHT_CENTER,
         ),
         (
             SortColumn::Modified,
-            "MODIFIED",
+            "修改时间",
             columns.modified_x,
             egui::Align2::LEFT_CENTER,
         ),
@@ -324,7 +324,7 @@ fn paint_column_header(
             egui::pos2(x, center_y),
             align,
             label,
-            theme::bold(CAPS_FONT_SIZE),
+            tc.bold(CAPS_FONT_SIZE),
             color,
         );
         if sorted {
@@ -540,7 +540,7 @@ fn paint_entry_row(
     painter.rect(row_rect, ROW_RADIUS, fill, stroke, egui::StrokeKind::Inside);
 
     let content = row_rect.shrink2(egui::vec2(ROW_PADDING, 0.0));
-    let columns = RowColumns::new(content);
+    let columns = RowColumns::new(content, tc);
     let center_y = row_rect.center().y;
 
     if row.marked {
@@ -560,15 +560,15 @@ fn paint_entry_row(
 
     let is_parent = entry.kind == FileEntryKind::Parent;
     let name = if is_parent {
-        "Parent folder"
+        "上级目录"
     } else {
         entry.display_name.as_str()
     };
     let name_color = if is_parent { tc.muted } else { tc.text };
     let name_font = if row.cursor && row.pane_active {
-        theme::bold(NAME_FONT_SIZE)
+        tc.bold(NAME_FONT_SIZE)
     } else {
-        theme::regular(NAME_FONT_SIZE)
+        tc.regular(NAME_FONT_SIZE)
     };
     paint_text_elided(
         ui,
@@ -586,14 +586,14 @@ fn paint_entry_row(
         egui::pos2(columns.size_right, center_y),
         egui::Align2::RIGHT_CENTER,
         entry.size_label(),
-        theme::mono(DATA_FONT_SIZE),
+        tc.regular(DATA_FONT_SIZE),
         tc.muted,
     );
     painter.text(
         egui::pos2(columns.modified_x, center_y),
         egui::Align2::LEFT_CENTER,
         entry.modified_label(),
-        theme::mono(DATA_FONT_SIZE),
+        tc.regular(DATA_FONT_SIZE),
         tc.muted,
     );
 }
@@ -608,12 +608,13 @@ struct RowColumns {
 }
 
 impl RowColumns {
-    fn new(content: egui::Rect) -> Self {
+    fn new(content: egui::Rect, tc: &ThemeColors) -> Self {
+        let scale = tc.regular(DATA_FONT_SIZE).size / DATA_FONT_SIZE;
         let icon_x = content.left() + CHECK_COLUMN_WIDTH + COLUMN_GAP;
         let name_x = icon_x + icons::ICON_SIZE + COLUMN_GAP;
-        let modified_x = content.right() - MODIFIED_COLUMN_WIDTH;
+        let modified_x = content.right() - MODIFIED_COLUMN_WIDTH * scale;
         let size_right = modified_x - COLUMN_GAP * 2.0;
-        let name_right = (size_right - SIZE_COLUMN_WIDTH - COLUMN_GAP).max(name_x);
+        let name_right = (size_right - SIZE_COLUMN_WIDTH * scale - COLUMN_GAP).max(name_x);
         Self {
             icon_x,
             name_x,
@@ -636,7 +637,7 @@ fn paint_footer(painter: &egui::Painter, rect: egui::Rect, pane: &PaneState, tc:
 
     let (summary, color) = match &pane.load_state {
         PaneLoadState::Ready => (pane_summary_text(pane), tc.muted),
-        PaneLoadState::Loading => ("Loading…".to_owned(), tc.muted),
+        PaneLoadState::Loading => ("加载中…".to_owned(), tc.muted),
         PaneLoadState::Error(error) => (error.clone(), tc.danger),
     };
 
@@ -645,8 +646,8 @@ fn paint_footer(painter: &egui::Painter, rect: egui::Rect, pane: &PaneState, tc:
         let free_rect = painter.text(
             egui::pos2(right, center_y),
             egui::Align2::RIGHT_CENTER,
-            format!("{} free", FileEntry::size_value_label(free_space)),
-            theme::regular(12.5),
+            format!("可用 {}", FileEntry::size_value_label(free_space)),
+            tc.regular(12.5),
             tc.muted,
         );
         summary_right = free_rect.left() - 16.0;
@@ -661,19 +662,16 @@ fn paint_footer(painter: &egui::Painter, rect: egui::Rect, pane: &PaneState, tc:
             egui::pos2(left, center_y),
             egui::Align2::LEFT_CENTER,
             summary,
-            theme::regular(12.5),
+            tc.regular(12.5),
             color,
         );
 }
 
 fn pane_summary_text(pane: &PaneState) -> String {
     let summary = pane.pane_summary();
-    let plural = |count: usize, one: &str, many: &str| {
-        format!("{count} {}", if count == 1 { one } else { many })
-    };
-    let mut parts = vec![plural(summary.file_count, "file", "files")];
+    let mut parts = vec![format!("{} 个文件", summary.file_count)];
     if summary.folder_count > 0 {
-        parts.push(plural(summary.folder_count, "folder", "folders"));
+        parts.push(format!("{} 个文件夹", summary.folder_count));
     }
     if summary.file_count > 0 {
         parts.push(FileEntry::size_value_label(summary.total_size));
@@ -925,9 +923,9 @@ mod tests {
 
     #[test]
     fn breadcrumb_for_virtual_location_is_single_crumb() {
-        let (drive, crumbs) = breadcrumb_parts("This PC");
+        let (drive, crumbs) = breadcrumb_parts("此电脑");
 
         assert_eq!(drive, None);
-        assert_eq!(crumbs, vec!["This PC"]);
+        assert_eq!(crumbs, vec!["此电脑"]);
     }
 }

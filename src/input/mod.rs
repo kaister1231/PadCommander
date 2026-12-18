@@ -70,8 +70,9 @@ impl KeyboardInputManager {
 
             if context.text_input {
                 for event in &input.events {
-                    if let egui::Event::Text(text) = event
+                    if let egui::Event::Text(text) | egui::Event::Paste(text) = event
                         && !text.is_empty()
+                        && !text.contains(char::is_control)
                     {
                         actions.push(CommanderAction::TextInput(TextInputAction::Insert(
                             text.clone(),
@@ -177,6 +178,12 @@ impl KeyboardInputManager {
                 actions.push(CommanderAction::Cancel);
             }
 
+            if input.modifiers.alt && input.key_pressed(egui::Key::ArrowRight) {
+                actions.push(CommanderAction::GoForward);
+            }
+            if input.modifiers.alt && input.key_pressed(egui::Key::ArrowLeft) {
+                actions.push(CommanderAction::GoBack);
+            }
             if input.key_pressed(egui::Key::Backspace) {
                 actions.push(CommanderAction::GoParent);
             }
@@ -308,7 +315,9 @@ impl GamepadInputManager {
         let events = if let Some(gilrs) = &mut self.gilrs {
             let mut events = Vec::new();
             while let Some(event) = gilrs.next_event() {
-                events.push(event);
+                let rt = matches!(event.event, EventType::ButtonPressed(Button::East, _))
+                    && gilrs.gamepad(event.id).is_pressed(Button::RightTrigger2);
+                events.push((event, rt));
             }
             gilrs.inc();
             events
@@ -323,7 +332,7 @@ impl GamepadInputManager {
         if !browsing {
             self.back = BackGesture::default();
         }
-        for event in events {
+        for (event, rt) in events {
             if self.active_gamepad != Some(event.id) {
                 self.back = BackGesture::default();
             }
@@ -332,10 +341,6 @@ impl GamepadInputManager {
             match event.event {
                 EventType::ButtonPressed(button, _) => {
                     if button == Button::East && browsing {
-                        let rt = self
-                            .gilrs
-                            .as_ref()
-                            .is_some_and(|g| g.gamepad(event.id).is_pressed(Button::RightTrigger2));
                         actions.extend(self.back.press(now, rt));
                         continue;
                     }

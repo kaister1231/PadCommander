@@ -32,8 +32,8 @@ pub enum PaneSide {
 impl PaneSide {
     fn label(self) -> &'static str {
         match self {
-            PaneSide::Left => "Left",
-            PaneSide::Right => "Right",
+            PaneSide::Left => "左",
+            PaneSide::Right => "右",
         }
     }
 
@@ -61,12 +61,12 @@ impl PaneSortOrder {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::FilenameAsc => "Filename (A to Z)",
-            Self::FilenameDesc => "Filename (Z to A)",
-            Self::DateAsc => "Date (Oldest to Newest)",
-            Self::DateDesc => "Date (Newest to Oldest)",
-            Self::SizeAsc => "Size (Smallest to Largest)",
-            Self::SizeDesc => "Size (Largest to Smallest)",
+            Self::FilenameAsc => "文件名升序",
+            Self::FilenameDesc => "文件名降序",
+            Self::DateAsc => "日期从早到晚",
+            Self::DateDesc => "日期从晚到早",
+            Self::SizeAsc => "大小从小到大",
+            Self::SizeDesc => "大小从大到小",
         }
     }
 }
@@ -143,8 +143,7 @@ impl AppState {
             left_pane: PaneState::new(left_location),
             right_pane: PaneState::new(right_location),
             active_pane: PaneSide::Left,
-            status: "Ready. F1 or View opens input help. Ctrl+Q quits during development."
-                .to_owned(),
+            status: "短按 B 后退，长按返回上级，RT+B 前进".to_owned(),
             dialog: DialogState::None,
             show_input_help: false,
             local_file_system,
@@ -172,29 +171,29 @@ impl AppState {
         match action {
             CommanderAction::ActivatePane(side) => {
                 self.active_pane = side;
-                self.status = format!("{} pane active.", self.active_pane_label());
+                self.status = format!("已选中{}栏", self.active_pane_label());
             }
             CommanderAction::SelectEntry { pane, index } => {
                 self.active_pane = pane;
                 self.pane_mut(pane).select_index(index);
-                self.status = format!("{} pane active.", self.active_pane_label());
+                self.status = format!("已选中{}栏", self.active_pane_label());
             }
             CommanderAction::SwitchPane => {
                 if matches!(self.dialog, DialogState::None) {
                     self.switch_active_pane();
-                    self.status = format!("{} pane active.", self.active_pane_label());
+                    self.status = format!("已选中{}栏", self.active_pane_label());
                 }
             }
             CommanderAction::MoveSelectionUp => {
                 if self.move_command_menu_focus(SelectionMovement::Up) {
-                    self.status = "Command menu focus moved.".to_owned();
+                    self.status = "已移动焦点".to_owned();
                 } else if matches!(self.dialog, DialogState::None) {
                     self.move_active_selection(SelectionMovement::Up);
                 }
             }
             CommanderAction::MoveSelectionDown => {
                 if self.move_command_menu_focus(SelectionMovement::Down) {
-                    self.status = "Command menu focus moved.".to_owned();
+                    self.status = "已移动焦点".to_owned();
                 } else if matches!(self.dialog, DialogState::None) {
                     self.move_active_selection(SelectionMovement::Down)
                 }
@@ -267,7 +266,7 @@ impl AppState {
             CommanderAction::Cancel => {
                 if self.show_input_help {
                     self.show_input_help = false;
-                    self.status = "Input help closed.".to_owned();
+                    self.status = "已关闭帮助".to_owned();
                 } else if self.text_dialog_is_open() {
                     self.handle_text_input(TextInputAction::Cancel);
                 } else if let DialogState::OperationProgress(task_id) = self.dialog {
@@ -282,17 +281,17 @@ impl AppState {
                     }
                 } else if self.dialog != DialogState::None {
                     self.dialog = DialogState::None;
-                    self.status = "Cancelled.".to_owned();
+                    self.status = "已取消".to_owned();
                 } else if self.clear_active_error() {
-                    self.status = "Error dismissed.".to_owned();
+                    self.status = "已关闭错误提示".to_owned();
                 } else if !self.cancel_active_task() {
-                    self.status = "Cancel/back is reserved for navigation history.".to_owned();
+                    self.status = "按 B 后退".to_owned();
                 }
             }
             CommanderAction::Confirm => return self.confirm_dialog(),
             CommanderAction::OpenSettings => {
                 self.dialog = DialogState::Settings(SettingsModalState::default());
-                self.status = "Settings opened.".to_owned();
+                self.status = "已打开设置".to_owned();
             }
             CommanderAction::CreateFolder => {
                 self.begin_text_input(TextInputPurpose::CreateFolder, String::new())
@@ -313,7 +312,7 @@ impl AppState {
             }
             CommanderAction::ConnectFtp => {
                 self.dialog = DialogState::FtpServers(ListModalState::default());
-                self.status = "Servers opened.".to_owned();
+                self.status = "已打开服务器列表".to_owned();
             }
             CommanderAction::AddFtpServer => {
                 self.begin_text_input(TextInputPurpose::ConnectFtp, "ftp://".to_owned())
@@ -326,29 +325,41 @@ impl AppState {
             }
             CommanderAction::DisconnectFtp => {
                 let Some(session) = self.ftp_sessions.get(&self.active_pane) else {
-                    self.status = "This pane is not connected to a server.".to_owned();
+                    self.status = "本栏未连接服务器".to_owned();
                     return DispatchResult::default();
                 };
                 let location = session.return_location.clone();
                 self.navigate_active_pane(location);
-                self.status = "Disconnected.".to_owned();
+                self.status = "已断开连接".to_owned();
             }
             CommanderAction::CompressToOtherPane | CommanderAction::DecompressToOtherPane
                 if !self.ftp_sessions.is_empty() =>
             {
-                self.status = "Archives are not available while a pane is on a server.".to_owned();
+                self.status = "连接服务器时无法操作压缩包".to_owned();
             }
             CommanderAction::CompressToOtherPane => self.begin_archive_name_input(),
             CommanderAction::DecompressToOtherPane => self.begin_archive_decompression_choices(),
             CommanderAction::OpenFavourites => {
                 self.dialog = DialogState::Favourites(ListModalState::default());
-                self.status = "Favourites opened.".to_owned();
+                self.status = "已打开收藏夹".to_owned();
             }
             CommanderAction::AddFavourite => self.add_active_location_to_favourites(),
             CommanderAction::RemoveFavourite => self.remove_focused_favourite(),
             CommanderAction::OpenFocusedFavourite => self.open_focused_favourite(),
             CommanderAction::FocusFavourite(index) => self.focus_favourite(index),
             CommanderAction::FocusDecompressOption(index) => self.focus_decompress_option(index),
+            CommanderAction::ChangeFontSize(step) => {
+                self.settings.font_size = self
+                    .settings
+                    .font_size
+                    .saturating_add_signed(step)
+                    .clamp(14, 20);
+                self.persist_settings("已调整字号");
+            }
+            CommanderAction::ToggleBold => {
+                self.settings.bold_text = !self.settings.bold_text;
+                self.persist_settings("已调整字重");
+            }
             CommanderAction::IncreaseUiScale => {
                 if matches!(self.dialog, DialogState::Settings(_)) {
                     self.adjust_ui_scale(UI_SCALE_STEP);
@@ -385,7 +396,7 @@ impl AppState {
                     .programs
                     .get(index)
                     .map(crate::external::Program::editor_value)
-                    .unwrap_or_else(|| "|||".into());
+                    .unwrap_or_default();
                 self.begin_text_input(TextInputPurpose::Program(index), value);
             }
             CommanderAction::External(operation) => {
@@ -393,9 +404,10 @@ impl AppState {
                 let other = self.inactive_pane_side();
                 let target = PathBuf::from(&self.pane(other).current_location);
                 let programs = &self.settings.programs;
-                if !crate::external::available(&sources, &target, programs)
-                    .iter()
-                    .any(|entry| entry.action == CommanderAction::External(operation.clone()))
+                if self.active_pane_is_on_server()
+                    || !crate::external::available(&sources, &target, programs)
+                        .iter()
+                        .any(|entry| entry.action == CommanderAction::External(operation.clone()))
                 {
                     self.dialog = DialogState::None;
                     self.status = "操作不可用，请检查本地选择和目标目录".into();
@@ -420,7 +432,9 @@ impl AppState {
                         self.ftp_sessions.is_empty(),
                         self.ftp_sessions.contains_key(&self.active_pane),
                     );
-                    if !self.active_pane_is_on_server() {
+                    if !self.active_pane_is_on_server()
+                        && !ftp::is_ftp_location(&self.active_pane().current_location)
+                    {
                         let other =
                             Path::new(&self.pane(self.inactive_pane_side()).current_location);
                         menu.entries.extend(crate::external::available(
@@ -440,20 +454,20 @@ impl AppState {
                         CommanderAction::EditProgram(self.settings.programs.len()),
                     ));
                     self.dialog = DialogState::CommandMenu(menu);
-                    self.status = "Command menu opened.".to_owned();
+                    self.status = "已打开操作菜单".to_owned();
                 }
             }
             CommanderAction::ToggleInputHelp => {
                 self.show_input_help = !self.show_input_help;
                 self.status = if self.show_input_help {
-                    "Input help opened.".to_owned()
+                    "已打开帮助".to_owned()
                 } else {
-                    "Input help closed.".to_owned()
+                    "已关闭帮助".to_owned()
                 };
             }
             CommanderAction::TextInput(text_action) => self.handle_text_input(text_action),
             CommanderAction::QuitDevelopment => {
-                self.status = "Quit requested.".to_owned();
+                self.status = "正在退出".to_owned();
                 return DispatchResult {
                     quit_requested: true,
                 };
@@ -467,14 +481,14 @@ impl AppState {
             CommanderAction::OpenSortBy => {
                 self.dialog =
                     DialogState::SortBy(SortByModalState::new(self.active_pane().sort_order));
-                self.status = "Sort options opened.".to_owned();
+                self.status = "请选择排序方式".to_owned();
             }
             CommanderAction::SelectSortOrder(sort_order) => self.apply_active_pane_sort(sort_order),
             CommanderAction::StartDemoTask => self.start_demo_task(false),
             CommanderAction::StartFailingDemoTask => self.start_demo_task(true),
             CommanderAction::CancelActiveTask => {
                 if !self.cancel_active_task() {
-                    self.status = "No cancellable task is active.".to_owned();
+                    self.status = "没有可取消的任务".to_owned();
                 }
             }
         }
@@ -532,9 +546,9 @@ impl AppState {
                         }
                         Err(error) => {
                             self.status = if completion.status == TaskStatus::Cancelled {
-                                format!("{} cancelled.", completion.label)
+                                format!("{}已取消", completion.label)
                             } else {
-                                format!("{} failed: {error}", completion.label)
+                                format!("{}失败：{error}", completion.label)
                             };
                         }
                         Ok(_) => {}
@@ -548,14 +562,14 @@ impl AppState {
                 if !modal_is_showing {
                     match completion.status {
                         TaskStatus::Succeeded => {
-                            self.status = format!("{} completed.", completion.label);
+                            self.status = format!("{}已完成", completion.label);
                         }
                         TaskStatus::Failed => {
-                            let error = completion.error_message().unwrap_or("unknown error");
-                            self.status = format!("{} failed: {error}", completion.label);
+                            let error = completion.error_message().unwrap_or("未知错误");
+                            self.status = format!("{}失败：{error}", completion.label);
                         }
                         TaskStatus::Cancelled => {
-                            self.status = format!("{} cancelled.", completion.label);
+                            self.status = format!("{}已取消", completion.label);
                         }
                         TaskStatus::Queued | TaskStatus::Running => {}
                     }
@@ -563,14 +577,14 @@ impl AppState {
             } else if !modal_is_showing {
                 match completion.status {
                     TaskStatus::Succeeded => {
-                        self.status = format!("{} completed.", completion.label);
+                        self.status = format!("{}已完成", completion.label);
                     }
                     TaskStatus::Failed => {
-                        let error = completion.error_message().unwrap_or("unknown error");
-                        self.status = format!("{} failed: {error}", completion.label);
+                        let error = completion.error_message().unwrap_or("未知错误");
+                        self.status = format!("{}失败：{error}", completion.label);
                     }
                     TaskStatus::Cancelled => {
-                        self.status = format!("{} cancelled.", completion.label);
+                        self.status = format!("{}已取消", completion.label);
                     }
                     TaskStatus::Queued | TaskStatus::Running => {}
                 }
@@ -617,12 +631,12 @@ impl AppState {
         let selected_name = pane
             .selected_entry()
             .map(|entry| entry.display_name.as_str())
-            .unwrap_or("nothing");
+            .unwrap_or("无");
         self.status = format!(
-            "{} pane selected {selected_name}.",
+            "{}栏选中 {selected_name}",
             match active_side {
-                PaneSide::Left => "Left",
-                PaneSide::Right => "Right",
+                PaneSide::Left => "左",
+                PaneSide::Right => "右",
             }
         );
     }
@@ -630,12 +644,12 @@ impl AppState {
     fn open_or_confirm_selected(&mut self) {
         if self.dialog != DialogState::None {
             self.dialog = DialogState::None;
-            self.status = "Confirmed placeholder dialog.".to_owned();
+            self.status = "已确认".to_owned();
             return;
         }
 
         let Some(selected_entry) = self.active_pane().selected_entry().cloned() else {
-            self.status = "No entry selected.".to_owned();
+            self.status = "尚未选择项目".to_owned();
             return;
         };
 
@@ -655,33 +669,30 @@ impl AppState {
                     let parent = path.parent().unwrap_or(path);
                     match std::process::Command::new(path).current_dir(parent).spawn() {
                         Ok(_) => {
-                            self.status = format!("Launched {}.", selected_entry.display_name);
+                            self.status = format!("已启动 {}", selected_entry.display_name);
                         }
                         Err(e) => {
                             self.status =
-                                format!("Failed to launch {}: {}", selected_entry.display_name, e);
+                                format!("启动 {} 失败：{}", selected_entry.display_name, e);
                         }
                     }
                 } else {
                     match platform::open_with_default_app(path) {
                         Ok(()) => {
-                            self.status = format!("Opened {}.", selected_entry.display_name);
+                            self.status = format!("已打开 {}", selected_entry.display_name);
                         }
                         Err(e) => {
                             self.status =
-                                format!("Failed to open {}: {}", selected_entry.display_name, e);
+                                format!("打开 {} 失败：{}", selected_entry.display_name, e);
                         }
                     }
                 }
             }
             FileEntryKind::FtpItem => {
-                self.status = format!(
-                    "Copy {} to a local pane to open it.",
-                    selected_entry.display_name
-                );
+                self.status = format!("请先将 {} 复制到本地再打开", selected_entry.display_name);
             }
             FileEntryKind::Unknown => {
-                self.status = format!("{} cannot be opened.", selected_entry.display_name);
+                self.status = format!("无法打开 {}", selected_entry.display_name);
             }
         }
     }
@@ -693,7 +704,7 @@ impl AppState {
             .selected_markable_entry()
             .map(|entry| (entry.virtual_path.clone(), entry.display_name.clone()))
         else {
-            self.status = "The focused row cannot be marked.".to_owned();
+            self.status = "此项无法标记".to_owned();
             return;
         };
 
@@ -707,9 +718,9 @@ impl AppState {
         };
 
         self.status = if marked {
-            format!("Marked {display_name}.")
+            format!("已标记 {display_name}")
         } else {
-            format!("Unmarked {display_name}.")
+            format!("已取消标记 {display_name}")
         };
     }
 
@@ -722,22 +733,22 @@ impl AppState {
             TextInputAction::Cancel => {
                 self.clear_pending_text_input_state();
                 self.dialog = DialogState::None;
-                self.status = "Text input cancelled.".to_owned();
+                self.status = "已取消输入".to_owned();
             }
             action => {
                 let Some(dialog) = self.text_dialog_mut() else {
-                    self.status = "Text entry is not active.".to_owned();
+                    self.status = "未开启输入".to_owned();
                     return;
                 };
 
                 match dialog.apply_action(action) {
                     TextInputOutcome::Editing => {
-                        self.status = "Editing text.".to_owned();
+                        self.status = "正在编辑".to_owned();
                     }
                     TextInputOutcome::Cancelled => {
                         self.clear_pending_text_input_state();
                         self.dialog = DialogState::None;
-                        self.status = "Text input cancelled.".to_owned();
+                        self.status = "已取消输入".to_owned();
                     }
                     TextInputOutcome::Blocked(error) => {
                         self.status = error;
@@ -754,7 +765,7 @@ impl AppState {
     fn begin_text_input(&mut self, purpose: TextInputPurpose, initial_value: String) {
         let title = purpose.title();
         self.dialog = DialogState::TextInput(TextInputDialogState::new(purpose, initial_value));
-        self.status = format!("{title} text input opened.");
+        self.status = format!("请输入{title}");
     }
 
     fn confirm_dialog(&mut self) -> DispatchResult {
@@ -816,7 +827,7 @@ impl AppState {
                     Some(Err(error)) => {
                         self.pending_ftp_server = Some(server);
                         self.begin_text_input(TextInputPurpose::FtpPassword, String::new());
-                        self.status = format!("{error} Enter the password.");
+                        self.status = format!("{error} 请输入密码");
                     }
                     None => {
                         self.pending_ftp_server = Some(server);
@@ -828,7 +839,7 @@ impl AppState {
                 let prompt = prompt.clone();
                 self.dialog = DialogState::None;
                 if prompt.focused_index == 1 {
-                    self.status = "Password not saved.".to_owned();
+                    self.status = "未保存密码".to_owned();
                     return DispatchResult::default();
                 }
                 let Some(password) = self
@@ -853,7 +864,7 @@ impl AppState {
                 {
                     server.saved_password = Some(sealed);
                 }
-                self.persist_settings("Password saved on this device.");
+                self.persist_settings("已在本机保存密码");
             }
             DialogState::Decompress(decompress) => {
                 let request = decompress.selected_request();
@@ -870,7 +881,7 @@ impl AppState {
             }
             DialogState::Message { .. } => {
                 self.dialog = DialogState::None;
-                self.status = "Confirmed placeholder dialog.".to_owned();
+                self.status = "已确认".to_owned();
             }
             DialogState::OperationProgress(task_id) => {
                 let task_id = *task_id;
@@ -904,7 +915,7 @@ impl AppState {
                 .get(&side)
                 .map(|session| Arc::clone(&session.connection))
             else {
-                self.status = "This pane is not connected to a server.".to_owned();
+                self.status = "本栏未连接服务器".to_owned();
                 return;
             };
             let selected = self
@@ -912,22 +923,20 @@ impl AppState {
                 .selected_markable_entry()
                 .map(|entry| entry.virtual_path.clone());
             let events = self.ftp_events_tx.clone();
-            self.status = "Working on the server...".to_owned();
+            self.status = "正在处理服务器请求…".to_owned();
             thread::spawn(move || {
                 let target = ftp::child_location(&location, &value);
                 let result = match (purpose, selected) {
                     (TextInputPurpose::Rename, Some(source)) => connection
                         .run(|stream| ftp::rename(stream, &source, &value))
-                        .map(|()| format!("Renamed to {value}.")),
-                    (TextInputPurpose::Rename, None) => {
-                        Err("No item selected to rename.".to_owned())
-                    }
+                        .map(|()| format!("已重命名为 {value}")),
+                    (TextInputPurpose::Rename, None) => Err("请选择要重命名的项目".to_owned()),
                     (TextInputPurpose::CreateFolder, _) => connection
                         .run(|stream| ftp::create_folder(stream, &target))
-                        .map(|()| format!("Created folder {value}.")),
+                        .map(|()| format!("已创建文件夹 {value}")),
                     _ => connection
                         .run(|stream| ftp::create_empty_file(stream, &target))
-                        .map(|()| format!("Created file {value}.")),
+                        .map(|()| format!("已创建文件 {value}")),
                 };
                 let _ = events.send(FtpEvent::OperationDone { side, result });
             });
@@ -938,32 +947,27 @@ impl AppState {
             TextInputPurpose::CreateFolder => self
                 .local_file_system
                 .create_folder(&location, &value)
-                .map(|path| format!("Created folder {}.", path.display())),
+                .map(|path| format!("已创建文件夹 {}", path.display())),
             TextInputPurpose::CreateFile => self
                 .local_file_system
                 .create_empty_file(&location, &value)
-                .map(|path| format!("Created file {}.", path.display())),
+                .map(|path| format!("已创建文件 {}", path.display())),
             TextInputPurpose::CreateTextFile => self
                 .local_file_system
                 .create_empty_file(&location, &value)
-                .map(|path| {
-                    format!(
-                        "Created empty text file {}. TODO: add multiline initial text input.",
-                        path.display()
-                    )
-                }),
+                .map(|path| format!("已创建空文本文件 {}", path.display())),
             TextInputPurpose::Rename => {
                 let Some(source) = self
                     .active_pane()
                     .selected_markable_entry()
                     .map(|entry| entry.virtual_path.clone())
                 else {
-                    self.status = "No local item selected to rename.".to_owned();
+                    self.status = "请选择要重命名的本地项目".to_owned();
                     return;
                 };
                 self.local_file_system
                     .rename_entry(&source, &value)
-                    .map(|path| format!("Renamed item to {}.", path.display()))
+                    .map(|path| format!("已重命名为 {}", path.display()))
             }
             TextInputPurpose::ConnectFtp => {
                 let server = match ftp::parse_address(&value) {
@@ -980,7 +984,7 @@ impl AppState {
                     .any(|saved| saved.label() == server.label())
                 {
                     self.settings.ftp_servers.push(server.clone());
-                    self.persist_settings("Server saved.");
+                    self.persist_settings("已保存服务器");
                 }
                 if server.is_anonymous() {
                     self.connect_ftp(server, String::new(), false);
@@ -992,7 +996,7 @@ impl AppState {
             }
             TextInputPurpose::FtpPassword => {
                 let Some(server) = self.pending_ftp_server.take() else {
-                    self.status = "No server is waiting for a password.".to_owned();
+                    self.status = "当前无需输入服务器密码".to_owned();
                     return;
                 };
                 self.connect_ftp(server, value, true);
@@ -1003,12 +1007,12 @@ impl AppState {
                 return;
             }
             TextInputPurpose::ArchiveDestination => {
-                self.status = "Use Decompress to choose an extraction destination.".to_owned();
+                self.status = "请使用解压操作选择目标".to_owned();
                 return;
             }
             TextInputPurpose::ArchivePassword => {
                 let Some(request) = self.pending_decompress_request.take() else {
-                    self.status = "No pending archive extraction.".to_owned();
+                    self.status = "没有待解压的压缩包".to_owned();
                     return;
                 };
                 self.start_archive_decompression(request, Some(value));
@@ -1050,7 +1054,7 @@ impl AppState {
     fn begin_delete_confirmation(&mut self) {
         let items = self.active_operation_sources();
         if items.is_empty() {
-            self.status = "Delete: no available source items.".to_owned();
+            self.status = "请选择要删除的项目".to_owned();
             return;
         }
 
@@ -1059,7 +1063,7 @@ impl AppState {
             items,
             focused_index: 0,
         });
-        self.status = "Delete confirmation opened.".to_owned();
+        self.status = "请确认删除".to_owned();
     }
 
     fn start_delete_task(&mut self, confirm: DeleteConfirmationState) {
@@ -1067,7 +1071,7 @@ impl AppState {
             let sources = ftp::remote_sources(&confirm.items);
             let server = session.connection.server.clone();
             let password = session.connection.password.clone();
-            let label = format!("Deleting {} item(s)", sources.len());
+            let label = format!("正在删除 {} 项", sources.len());
             let task_id =
                 self.task_manager
                     .spawn_threaded(TaskKind::Delete, label, true, move |reporter| {
@@ -1089,7 +1093,7 @@ impl AppState {
         } else {
             DeleteMode::Permanent
         };
-        let label = format!("Deleting {} item(s)", paths.len());
+        let label = format!("正在删除 {} 项", paths.len());
         let task_id = self.task_manager.spawn_delete(label.clone(), paths, mode);
         self.delete_tasks.insert(
             task_id,
@@ -1114,19 +1118,18 @@ impl AppState {
     fn create_pending_shortcut_request(&mut self) -> Option<PendingShortcutRequest> {
         let target_side = self.inactive_pane_side();
         let Some(entry) = self.active_pane().selected_markable_entry().cloned() else {
-            self.status = "Shortcut: select an EXE file first.".to_owned();
+            self.status = "请先选择 EXE 文件".to_owned();
             return None;
         };
 
         if !entry.is_exe_file() {
-            self.status = format!("{} is not an EXE file.", entry.display_name);
+            self.status = format!("{} 不是 EXE 文件", entry.display_name);
             return None;
         }
 
         let target_location = self.pane(target_side).current_location.clone();
         if target_location == fs::ROOTS_LOCATION {
-            self.status =
-                "Shortcut: choose a destination folder in the other pane first.".to_owned();
+            self.status = "请先在另一栏选择快捷方式目标目录".to_owned();
             return None;
         }
 
@@ -1144,7 +1147,7 @@ impl AppState {
 
     fn submit_shortcut_name(&mut self, value: String) {
         let Some(pending) = self.pending_shortcut_request.take() else {
-            self.status = "Shortcut request is no longer active.".to_owned();
+            self.status = "快捷方式请求已失效".to_owned();
             return;
         };
 
@@ -1154,7 +1157,7 @@ impl AppState {
                 request,
                 focused_index: 0,
             });
-            self.status = "Shortcut already exists.".to_owned();
+            self.status = "快捷方式已存在".to_owned();
         } else {
             self.start_create_shortcut(request, false);
         }
@@ -1196,7 +1199,7 @@ impl AppState {
                 request,
                 focused_index: 0,
             });
-            self.status = "Shortcut already exists.".to_owned();
+            self.status = "快捷方式已存在".to_owned();
             return;
         }
 
@@ -1211,11 +1214,11 @@ impl AppState {
         match result {
             Ok(()) => {
                 self.refresh_pane(request.target_side);
-                self.status = format!("Created shortcut {}.", request.shortcut_path.display());
+                self.status = format!("已创建快捷方式 {}", request.shortcut_path.display());
             }
             Err(error) => {
                 self.status = format!(
-                    "Cannot create shortcut {}: {error}",
+                    "无法创建快捷方式 {}：{error}",
                     request.shortcut_path.display()
                 );
             }
@@ -1227,30 +1230,24 @@ impl AppState {
         let target_side = self.inactive_pane_side();
         let sources = self.active_operation_sources();
         if sources.is_empty() {
-            self.status = format!("{}: no available source items.", kind.label());
+            self.status = format!("{}：请选择源项目", kind.label());
             return;
         }
 
         let target_location = self.pane(target_side).current_location.clone();
         if target_location == fs::ROOTS_LOCATION {
-            self.status = format!(
-                "{}: choose a target folder in the other pane first.",
-                kind.label()
-            );
+            self.status = format!("{}：请先在另一栏选择目标目录", kind.label());
             return;
         }
 
         let target_is_ftp = ftp::is_ftp_location(&target_location);
         if target_is_ftp && ftp::is_ftp_location(&self.pane(source_side).current_location) {
-            self.status = format!(
-                "{}: transfers between two servers are not supported.",
-                kind.label()
-            );
+            self.status = format!("{}：不支持两台服务器之间的传输", kind.label());
             return;
         }
 
         let label = format!(
-            "{} {} item(s) to {}",
+            "{} {} 项到 {}",
             kind.label(),
             sources.len(),
             fs::location_label(&target_location)
@@ -1377,7 +1374,7 @@ impl AppState {
                     target_directory,
                 ),
                 _ => {
-                    self.status = format!("{} is not a local transfer action.", kind.label());
+                    self.status = format!("{} 不是本地传输操作", kind.label());
                     return;
                 }
             }
@@ -1394,14 +1391,14 @@ impl AppState {
 
     fn begin_archive_name_input(&mut self) {
         if self.active_operation_sources().is_empty() {
-            self.status = "Compress: no available source items.".to_owned();
+            self.status = "请选择要压缩的项目".to_owned();
             return;
         }
 
         let target_side = self.inactive_pane_side();
         let target_location = self.pane(target_side).current_location.clone();
         if target_location == fs::ROOTS_LOCATION {
-            self.status = "Compress: choose a target folder in the other pane first.".to_owned();
+            self.status = "请先在另一栏选择压缩目标目录".to_owned();
             return;
         }
 
@@ -1410,18 +1407,17 @@ impl AppState {
 
     fn begin_archive_decompression_choices(&mut self) {
         let Some(archive) = self.active_pane().selected_markable_entry().cloned() else {
-            self.status = "Decompress: select an archive first.".to_owned();
+            self.status = "请先选择压缩包".to_owned();
             return;
         };
 
         if archive.kind != FileEntryKind::Archive {
-            self.status = format!("{} is not a supported archive.", archive.display_name);
+            self.status = format!("不支持此压缩包：{}", archive.display_name);
             return;
         }
 
         if !archive_name_is_supported(&archive.display_name) {
-            self.status =
-                "Unsupported archive type. Supported types are .zip, .rar, and .7z.".to_owned();
+            self.status = "仅支持 .zip、.rar 和 .7z 压缩包".to_owned();
             return;
         }
 
@@ -1437,7 +1433,7 @@ impl AppState {
             archive_stem,
             source_side: self.active_pane,
         });
-        self.status = "Choose decompression destination.".to_owned();
+        self.status = "请选择解压目录".to_owned();
     }
 
     fn start_archive_compression(&mut self, archive_name: String) {
@@ -1445,20 +1441,19 @@ impl AppState {
         let target_side = self.inactive_pane_side();
         let sources = self.active_operation_sources();
         if sources.is_empty() {
-            self.status = "Compress: no available source items.".to_owned();
+            self.status = "请选择要压缩的项目".to_owned();
             return;
         }
 
         let target_location = self.pane(target_side).current_location.clone();
         if target_location == fs::ROOTS_LOCATION {
-            self.status = "Compress: choose a target folder in the other pane first.".to_owned();
+            self.status = "请先在另一栏选择压缩目标目录".to_owned();
             return;
         }
 
         let archive_name = archive_name_with_default_extension(&archive_name);
         if !archive_name_is_supported(&archive_name) {
-            self.status =
-                "Unsupported archive type. Supported types are .zip, .rar, and .7z.".to_owned();
+            self.status = "仅支持 .zip、.rar 和 .7z 压缩包".to_owned();
             return;
         }
 
@@ -1468,7 +1463,7 @@ impl AppState {
             .collect::<Vec<_>>();
         let archive_path = PathBuf::from(&target_location).join(&archive_name);
         let label = format!(
-            "Compress {} item(s) to {}",
+            "压缩 {} 项到 {}",
             source_paths.len(),
             archive_path.display()
         );
@@ -1490,7 +1485,7 @@ impl AppState {
         let target_location = self.pane(request.target_side).current_location.clone();
         if target_location == fs::ROOTS_LOCATION {
             self.status = format!(
-                "Decompress: choose a target folder in the {} pane first.",
+                "请先在{}栏选择解压目标目录",
                 request.target_side.label().to_ascii_lowercase()
             );
             return;
@@ -1503,7 +1498,7 @@ impl AppState {
             PathBuf::from(&target_location)
         };
         let label = format!(
-            "Decompress {} to {}",
+            "解压 {} 到 {}",
             request.archive.display_name,
             destination.display()
         );
@@ -1532,12 +1527,12 @@ impl AppState {
         let task_id = self
             .task_manager
             .spawn_synthetic_task(kind, title, steps, fail_at_step);
-        self.status = format!("Started task #{task_id}.");
+        self.status = format!("已启动任务 #{task_id}");
     }
 
     fn cancel_active_task(&mut self) -> bool {
         if let Some(task_id) = self.task_manager.cancel_active_task() {
-            self.status = format!("Cancellation requested for task #{task_id}.");
+            self.status = format!("已请求取消任务 #{task_id}");
             true
         } else {
             false
@@ -1565,14 +1560,14 @@ impl AppState {
     fn go_back(&mut self) {
         if self.show_input_help {
             self.show_input_help = false;
-            self.status = "Input help closed.".to_owned();
+            self.status = "已关闭帮助".to_owned();
         } else if self.text_dialog_is_open() {
             self.handle_text_input(TextInputAction::Cancel);
         } else if self.dialog != DialogState::None {
             self.dialog = DialogState::None;
-            self.status = "Cancelled.".to_owned();
+            self.status = "已取消".to_owned();
         } else if self.clear_active_error() {
-            self.status = "Error dismissed.".to_owned();
+            self.status = "已关闭错误提示".to_owned();
         } else {
             let side = self.active_pane;
             let current = self.pane(side).navigation_snapshot();
@@ -1630,7 +1625,7 @@ impl AppState {
             .get(&side)
             .map(|session| Arc::clone(&session.connection))
         else {
-            let message = "Not connected. Press Ctrl+F or R3 to open Servers.".to_owned();
+            let message = "未连接。按 Ctrl+F 或 R3 打开服务器列表".to_owned();
             self.apply_listing(side, &location, Err(message));
             return;
         };
@@ -1639,7 +1634,7 @@ impl AppState {
         let pane = self.pane_mut(side);
         pane.load_state = PaneLoadState::Loading;
         pane.cached_free_space = None;
-        self.status = format!("Loading {location}...");
+        self.status = format!("正在加载 {location}…");
         thread::spawn(move || {
             let result = connection.run(|stream| ftp::list(stream, &location, &parent_location));
             let _ = events.send(FtpEvent::Listed {
@@ -1670,7 +1665,7 @@ impl AppState {
                 pane.retain_valid_marks();
                 pane.restore_selection(previous_selection_path.as_deref());
                 pane.load_state = PaneLoadState::Ready;
-                self.status = format!("Loaded {}.", fs::location_label(location));
+                self.status = format!("已加载 {}", fs::location_label(location));
             }
             Err(message) => {
                 pane.entries.clear();
@@ -1732,7 +1727,7 @@ impl AppState {
                 true
             }
             DialogState::FtpServers(servers) => {
-                // The extra last row is "Add server".
+                // The extra last row is "添加服务器".
                 servers.move_focus(movement, self.settings.ftp_servers.len() + 1);
                 true
             }
@@ -1779,7 +1774,7 @@ impl AppState {
         pane.sort_entries();
         pane.restore_selection(previous_selection_path.as_deref());
         self.dialog = DialogState::None;
-        self.status = format!("{pane_label} pane sorted by {}.", sort_order.label());
+        self.status = format!("{pane_label}栏排序方式：{}", sort_order.label());
     }
 
     fn adjust_focused_setting(&mut self, delta: f32) {
@@ -1792,8 +1787,18 @@ impl AppState {
                     self.cycle_controller_override(delta > 0.0)
                 }
                 SettingsModalFocus::Theme => self.cycle_theme(delta > 0.0),
+                SettingsModalFocus::FontSize => {
+                    self.dispatch_action(CommanderAction::ChangeFontSize(if delta > 0. {
+                        1
+                    } else {
+                        -1
+                    }));
+                }
+                SettingsModalFocus::Weight => {
+                    self.dispatch_action(CommanderAction::ToggleBold);
+                }
                 SettingsModalFocus::Quit => {
-                    self.status = "Press A / Enter to quit.".to_owned();
+                    self.status = "按 A 或 Enter 退出".to_owned();
                 }
             }
         }
@@ -1806,14 +1811,17 @@ impl AppState {
 
         match focused_setting {
             SettingsModalFocus::UiScale => {
-                self.status = "Use Left / Right to change UI scale.".to_owned();
+                self.status = "按左右键调整界面缩放".to_owned();
             }
             SettingsModalFocus::UseRecycleBin => self.toggle_use_recycle_bin(),
             SettingsModalFocus::ShowHiddenFiles => self.toggle_show_hidden_files(),
             SettingsModalFocus::ControllerOverride => self.cycle_controller_override(true),
             SettingsModalFocus::Theme => self.cycle_theme(true),
+            SettingsModalFocus::FontSize | SettingsModalFocus::Weight => {
+                self.adjust_focused_setting(UI_SCALE_STEP)
+            }
             SettingsModalFocus::Quit => {
-                self.status = "Quit requested.".to_owned();
+                self.status = "正在退出".to_owned();
                 return DispatchResult {
                     quit_requested: true,
                 };
@@ -1833,15 +1841,15 @@ impl AppState {
 
     fn adjust_ui_scale(&mut self, delta: f32) {
         self.settings.ui_scale = settings::clamp_ui_scale(self.settings.ui_scale + delta);
-        self.persist_settings("UI scale updated.");
+        self.persist_settings("已更新界面缩放");
     }
 
     fn toggle_use_recycle_bin(&mut self) {
         self.settings.use_recycle_bin = !self.settings.use_recycle_bin;
         let status = if self.settings.use_recycle_bin {
-            "Delete will use the Recycle Bin."
+            "删除时移到回收站"
         } else {
-            "Delete will permanently remove files."
+            "删除时永久移除文件"
         };
         self.persist_settings(status);
     }
@@ -1854,7 +1862,7 @@ impl AppState {
             current.prev()
         };
         self.persist_settings(&format!(
-            "Controller buttons: {}.",
+            "手柄按键：{}",
             self.settings.controller_override.label()
         ));
     }
@@ -1866,15 +1874,15 @@ impl AppState {
         } else {
             current.prev()
         };
-        self.persist_settings(&format!("Theme: {}.", self.settings.theme.label()));
+        self.persist_settings(&format!("主题：{}", self.settings.theme.label()));
     }
 
     fn toggle_show_hidden_files(&mut self) {
         self.settings.show_hidden_files = !self.settings.show_hidden_files;
         let status = if self.settings.show_hidden_files {
-            "Hidden files are visible."
+            "已显示隐藏文件"
         } else {
-            "Hidden files are hidden."
+            "已隐藏隐藏文件"
         };
         self.refresh_pane(PaneSide::Left);
         self.refresh_pane(PaneSide::Right);
@@ -1884,11 +1892,11 @@ impl AppState {
     fn add_active_location_to_favourites(&mut self) {
         let location = self.active_pane().current_location.clone();
         if location == fs::ROOTS_LOCATION {
-            self.status = "Choose a folder before adding a favourite.".to_owned();
+            self.status = "请先选择要收藏的文件夹".to_owned();
             return;
         }
         if ftp::is_ftp_location(&location) {
-            self.status = "Servers are saved in Servers, not Favourites.".to_owned();
+            self.status = "请到服务器列表保存服务器".to_owned();
             return;
         }
 
@@ -1906,12 +1914,12 @@ impl AppState {
                 .unwrap_or(0);
         }
 
-        self.persist_settings("Favourite saved.");
+        self.persist_settings("已收藏");
     }
 
     fn remove_focused_favourite(&mut self) {
         let Some(index) = self.focused_favourite_index() else {
-            self.status = "No favourite selected.".to_owned();
+            self.status = "请选择收藏项".to_owned();
             return;
         };
 
@@ -1919,15 +1927,12 @@ impl AppState {
         if let DialogState::Favourites(favourites) = &mut self.dialog {
             favourites.clamp_focus(self.settings.favourites.len());
         }
-        self.persist_settings(&format!(
-            "Removed favourite {}.",
-            fs::location_label(&removed)
-        ));
+        self.persist_settings(&format!("已移除收藏 {}", fs::location_label(&removed)));
     }
 
     fn open_focused_favourite(&mut self) {
         let Some(index) = self.focused_favourite_index() else {
-            self.status = "No favourite selected.".to_owned();
+            self.status = "请选择收藏项".to_owned();
             return;
         };
         let location = self.settings.favourites[index].clone();
@@ -1940,11 +1945,11 @@ impl AppState {
                 self.pane_mut(active_pane).current_location = location.clone();
                 self.remember_pane_location(active_pane);
                 self.refresh_pane(active_pane);
-                self.status = format!("Opened favourite {}.", fs::location_label(&location));
+                self.status = format!("已打开收藏 {}", fs::location_label(&location));
             }
             Err(error) => {
                 self.status = format!(
-                    "Cannot open favourite {}: {}",
+                    "无法打开收藏 {}：{}",
                     fs::location_label(&location),
                     error.user_message()
                 );
@@ -1998,7 +2003,7 @@ impl AppState {
             PaneSide::Left => self.settings.last_left_pane_location = Some(location),
             PaneSide::Right => self.settings.last_right_pane_location = Some(location),
         }
-        self.persist_settings("Pane location saved.");
+        self.persist_settings("已保存窗格位置");
     }
 
     fn push_navigation_history(&mut self, side: PaneSide, next_location: &str) {
@@ -2015,10 +2020,7 @@ impl AppState {
         match settings::save_to_path(&self.settings, &self.settings_path) {
             Ok(()) => self.status = success_status.to_owned(),
             Err(error) => {
-                self.status = format!(
-                    "Could not save settings to {}: {error}",
-                    self.settings_path.display()
-                );
+                self.status = format!("无法保存设置到 {}：{error}", self.settings_path.display());
             }
         }
     }
@@ -2095,13 +2097,13 @@ impl AppState {
             return;
         };
         if servers.focused_index >= self.settings.ftp_servers.len() {
-            self.status = "No server selected.".to_owned();
+            self.status = "请选择服务器".to_owned();
             return;
         }
 
         let removed = self.settings.ftp_servers.remove(servers.focused_index);
         servers.clamp_focus(self.settings.ftp_servers.len() + 1);
-        self.persist_settings(&format!("Removed {}.", removed.label()));
+        self.persist_settings(&format!("已移除 {}", removed.label()));
     }
 
     fn text_dialog_mut(&mut self) -> Option<&mut TextInputDialogState> {
@@ -2222,6 +2224,69 @@ mod tests {
             size: None,
             modified: None,
             flags: FileEntryFlags::default(),
+        }
+    }
+
+    #[test]
+    fn handheld_layout_preserves_both_panes_and_rows_at_high_dpi() {
+        use crate::ui::button_images::{ButtonImages, ControllerType};
+        use eframe::egui;
+        let mut state = test_state();
+        for pane in [&mut state.left_pane, &mut state.right_pane] {
+            pane.entries = (0..25)
+                .map(|n| test_entry(&format!("中文文件 {n}.txt")))
+                .collect();
+        }
+        let images = ButtonImages::for_controller(ControllerType::Xbox);
+        for (width, height, dpi) in [
+            (1280., 800., 1.),
+            (1280., 800., 1.5),
+            (1280., 800., 2.),
+            (2560., 1600., 2.),
+        ] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            egui_extras::install_image_loaders(&ctx);
+            for (size, weight) in [(16, false), (20, true)] {
+                state.settings.font_size = size;
+                state.settings.bold_text = weight;
+                for _ in 0..3 {
+                    let mut input = egui::RawInput::default();
+                    input
+                        .viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(dpi);
+                    let points = egui::vec2(width, height) / (dpi * ctx.zoom_factor());
+                    input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, points));
+                    let out = ctx.run_ui(input, |ui| {
+                        crate::app::apply_ui_scale(&ctx, state.settings.ui_scale);
+                        crate::app::configure_visuals(&ctx, &state.settings);
+                        crate::ui::show(ui, &state, &images);
+                    });
+                    if ctx.content_rect().width() < 1279. {
+                        continue;
+                    }
+                    let colors = crate::theme::ThemeColors::for_settings(&state.settings);
+                    assert!(ctx.fonts_mut(|fonts| {
+                        fonts.has_glyphs(&colors.regular(14.), "文件夹操作设置")
+                    }));
+                    let mut rows = [0, 0];
+                    for shape in &out.shapes {
+                        if let egui::Shape::Text(text) = &shape.shape
+                            && text.galley.text().starts_with("中文文件")
+                            && shape
+                                .clip_rect
+                                .contains(text.visual_bounding_rect().center())
+                        {
+                            rows[usize::from(text.pos.x > 640.)] += 1;
+                        }
+                    }
+                    assert_eq!(rows[0], rows[1]);
+                    assert!(rows[0] >= 12, "{rows:?} at {width}x{height} dpi={dpi}");
+                }
+                assert!((ctx.content_rect().width() - 1280.).abs() < 1.);
+            }
         }
     }
 
@@ -2448,13 +2513,13 @@ mod tests {
         let mut state = test_state();
 
         state.dispatch_action(CommanderAction::OpenSettings);
-        for _ in 0..5 {
+        for _ in 0..7 {
             state.dispatch_action(CommanderAction::MoveSelectionDown);
         }
         let result = state.dispatch_action(CommanderAction::Confirm);
 
         assert!(result.quit_requested);
-        assert_eq!(state.status, "Quit requested.");
+        assert_eq!(state.status, "正在退出");
     }
 
     #[test]
@@ -2971,7 +3036,7 @@ mod tests {
         state.dispatch_action(CommanderAction::CopyToOtherPane);
 
         assert_eq!(state.dialog, DialogState::None);
-        assert!(state.status.contains("two servers"));
+        assert!(state.status.contains("两台服务器"));
     }
 
     #[test]

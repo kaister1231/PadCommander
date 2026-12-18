@@ -69,7 +69,7 @@ impl LocalFileSystem {
         let parent = source_path
             .parent()
             .ok_or_else(|| VfsError::InvalidOperation {
-                message: format!("Cannot rename {}.", location_label(source_location)),
+                message: format!("无法重命名 {}", location_label(source_location)),
             })?;
         let target = parent.join(new_name);
         if target.exists() {
@@ -301,7 +301,7 @@ fn path_to_location(path: &Path) -> String {
 fn child_path(parent_location: &str, name: &str) -> Result<PathBuf, VfsError> {
     if parent_location == ROOTS_LOCATION {
         return Err(VfsError::InvalidOperation {
-            message: "Choose a drive or folder before creating items.".to_owned(),
+            message: "请先选择驱动器或目录".to_owned(),
         });
     }
 
@@ -347,22 +347,22 @@ impl VfsError {
         match self {
             VfsError::ReadDirectory { location, source }
             | VfsError::ReadDirectoryEntry { location, source } => {
-                format!("Cannot read {}: {source}", location_label(location))
+                format!("无法读取 {}：{source}", location_label(location))
             }
             VfsError::CreateDirectory { path, source } => {
-                format!("Cannot create folder {}: {source}", location_label(path))
+                format!("无法创建文件夹 {}：{source}", location_label(path))
             }
             VfsError::CreateFile { path, source } => {
-                format!("Cannot create file {}: {source}", location_label(path))
+                format!("无法创建文件 {}：{source}", location_label(path))
             }
             VfsError::Rename { from, to, source } => {
                 format!(
-                    "Cannot rename {} to {}: {source}",
+                    "无法将 {} 重命名为 {}：{source}",
                     location_label(from),
                     location_label(to)
                 )
             }
-            VfsError::Conflict { path } => format!("{} already exists.", location_label(path)),
+            VfsError::Conflict { path } => format!("{} 已存在。", location_label(path)),
             VfsError::InvalidOperation { message } | VfsError::Delete { message } => {
                 message.clone()
             }
@@ -373,7 +373,7 @@ impl VfsError {
 pub fn delete_paths_to_recycle_bin(paths: &[PathBuf]) -> Result<(), VfsError> {
     if paths.is_empty() {
         return Err(VfsError::InvalidOperation {
-            message: "No items selected for deletion.".to_owned(),
+            message: "请选择要删除的项目".to_owned(),
         });
     }
 
@@ -383,7 +383,7 @@ pub fn delete_paths_to_recycle_bin(paths: &[PathBuf]) -> Result<(), VfsError> {
 pub fn delete_paths_permanently(paths: &[PathBuf]) -> Result<(), VfsError> {
     if paths.is_empty() {
         return Err(VfsError::InvalidOperation {
-            message: "No items selected for deletion.".to_owned(),
+            message: "请选择要删除的项目".to_owned(),
         });
     }
 
@@ -396,19 +396,16 @@ pub fn delete_paths_permanently(paths: &[PathBuf]) -> Result<(), VfsError> {
 
 fn delete_path_permanently(path: &Path) -> Result<(), VfsError> {
     let metadata = fs::symlink_metadata(path).map_err(|source| VfsError::Delete {
-        message: format!(
-            "Cannot inspect {} before deleting: {source}",
-            path.display()
-        ),
+        message: format!("删除前无法检查 {}：{source}", path.display()),
     })?;
 
     if metadata.is_dir() {
         fs::remove_dir_all(path).map_err(|source| VfsError::Delete {
-            message: format!("Cannot permanently delete {}: {source}", path.display()),
+            message: format!("无法永久删除 {}：{source}", path.display()),
         })
     } else {
         fs::remove_file(path).map_err(|source| VfsError::Delete {
-            message: format!("Cannot permanently delete {}: {source}", path.display()),
+            message: format!("无法永久删除 {}：{source}", path.display()),
         })
     }
 }

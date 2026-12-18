@@ -32,7 +32,7 @@ pub struct SettingsModalState {
 
 impl SettingsModalState {
     pub fn move_focus(&mut self, movement: SelectionMovement) {
-        const LAST_INDEX: usize = 5;
+        const LAST_INDEX: usize = 7;
 
         self.focused_index = match movement {
             SelectionMovement::Up | SelectionMovement::PageUp => {
@@ -52,7 +52,9 @@ impl SettingsModalState {
             2 => SettingsModalFocus::ShowHiddenFiles,
             3 => SettingsModalFocus::ControllerOverride,
             4 => SettingsModalFocus::Theme,
-            5 => SettingsModalFocus::Quit,
+            5 => SettingsModalFocus::FontSize,
+            6 => SettingsModalFocus::Weight,
+            7 => SettingsModalFocus::Quit,
             _ => SettingsModalFocus::UiScale,
         }
     }
@@ -65,6 +67,8 @@ pub enum SettingsModalFocus {
     ShowHiddenFiles,
     ControllerOverride,
     Theme,
+    FontSize,
+    Weight,
     Quit,
 }
 
@@ -175,11 +179,11 @@ impl DecompressChoice {
 
     pub fn label(self, archive_stem: &str) -> String {
         match self {
-            Self::Here => "Decompress here".to_owned(),
-            Self::HereToArchiveFolder => format!("Decompress here to {archive_stem}"),
-            Self::OtherPane => "Decompress on other pane".to_owned(),
+            Self::Here => "解压到当前目录".to_owned(),
+            Self::HereToArchiveFolder => format!("解压到当前目录的 {archive_stem}"),
+            Self::OtherPane => "解压到另一栏".to_owned(),
             Self::OtherPaneToArchiveFolder => {
-                format!("Decompress on other pane to {archive_stem}")
+                format!("解压到另一栏的 {archive_stem}")
             }
         }
     }
@@ -276,35 +280,35 @@ impl CommandMenuState {
     pub fn new(include_create_shortcut: bool, include_archives: bool, on_ftp_pane: bool) -> Self {
         // Grouped as the actions sheet shows them: transfer, archive, organize, remote, remove.
         let mut entries = vec![
-            CommandMenuEntry::new("Copy", CommanderAction::CopyToOtherPane),
-            CommandMenuEntry::new("Move", CommanderAction::MoveToOtherPane),
+            CommandMenuEntry::new("复制", CommanderAction::CopyToOtherPane),
+            CommandMenuEntry::new("移动", CommanderAction::MoveToOtherPane),
         ];
 
         if include_create_shortcut {
             entries.push(CommandMenuEntry::new(
-                "Create Shortcut",
+                "创建快捷方式",
                 CommanderAction::CreateShortcutInOtherPane,
             ));
         }
 
         if include_archives {
             entries.extend([
-                CommandMenuEntry::new("Compress", CommanderAction::CompressToOtherPane),
-                CommandMenuEntry::new("Decompress", CommanderAction::DecompressToOtherPane),
+                CommandMenuEntry::new("压缩", CommanderAction::CompressToOtherPane),
+                CommandMenuEntry::new("解压", CommanderAction::DecompressToOtherPane),
             ]);
         }
 
         entries.extend([
-            CommandMenuEntry::new("Create Folder", CommanderAction::CreateFolder),
-            CommandMenuEntry::new("Create Text File", CommanderAction::CreateTextFile),
-            CommandMenuEntry::new("Rename", CommanderAction::Rename),
-            CommandMenuEntry::new("Sort By", CommanderAction::OpenSortBy),
+            CommandMenuEntry::new("新建文件夹", CommanderAction::CreateFolder),
+            CommandMenuEntry::new("新建文本文件", CommanderAction::CreateTextFile),
+            CommandMenuEntry::new("重命名", CommanderAction::Rename),
+            CommandMenuEntry::new("排序方式", CommanderAction::OpenSortBy),
             if on_ftp_pane {
-                CommandMenuEntry::new("Disconnect", CommanderAction::DisconnectFtp)
+                CommandMenuEntry::new("断开连接", CommanderAction::DisconnectFtp)
             } else {
-                CommandMenuEntry::new("Connect to Server", CommanderAction::ConnectFtp)
+                CommandMenuEntry::new("连接服务器", CommanderAction::ConnectFtp)
             },
-            CommandMenuEntry::new("Delete", CommanderAction::Delete),
+            CommandMenuEntry::new("删除", CommanderAction::Delete),
         ]);
 
         Self {
@@ -408,7 +412,7 @@ impl PendingShortcutRequest {
                     .map(|stem| stem.to_string_lossy().trim().to_owned())
                     .filter(|stem| !stem.is_empty())
             })
-            .unwrap_or_else(|| "Shortcut".to_owned())
+            .unwrap_or_else(|| "快捷方式".to_owned())
     }
 
     pub(super) fn into_shortcut_request(self, shortcut_name: String) -> ShortcutRequest {

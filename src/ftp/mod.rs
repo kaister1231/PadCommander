@@ -69,12 +69,12 @@ pub fn parse_address(input: &str) -> Result<FtpServer, String> {
         Some((host, port)) => (
             host,
             port.parse::<u16>()
-                .map_err(|_| format!("Invalid port '{port}'."))?,
+                .map_err(|_| format!("端口“{port}”无效"))?,
         ),
         None => (host_port, 21),
     };
     if host.is_empty() {
-        return Err("Server address needs a host name.".to_owned());
+        return Err("请输入服务器主机名".to_owned());
     }
 
     let path = path.trim_end_matches('/');
@@ -145,7 +145,7 @@ impl FtpConnection {
         let mut guard = self
             .stream
             .lock()
-            .map_err(|_| "FTP connection is unavailable.".to_owned())?;
+            .map_err(|_| "FTP 连接不可用".to_owned())?;
         if let Some(stream) = guard.as_mut() {
             match operation(stream) {
                 // Servers drop idle control connections; reconnect once and retry.
@@ -168,7 +168,7 @@ pub fn connect(server: &FtpServer, password: &str) -> Result<RustlsFtpStream, Ft
         .ok_or_else(|| {
             FtpError::ConnectionError(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("cannot resolve {}", server.host),
+                format!("无法解析 {}", server.host),
             ))
         })?;
     let mut stream = RustlsFtpStream::connect_timeout(address, NETWORK_TIMEOUT)?
@@ -371,7 +371,7 @@ pub fn delete(
         snapshot.current_file = Some(location.clone());
         reporter.progress(snapshot.clone());
         remove_tree(&mut stream, split_location(location).1, *is_directory)
-            .map_err(|error| format!("Cannot delete {location}: {error}"))?;
+            .map_err(|error| format!("无法删除 {location}: {error}"))?;
         snapshot.items_done += 1;
     }
 
@@ -395,7 +395,7 @@ pub fn upload(
     for source in &sources {
         let name = source.file_name().unwrap_or_default().to_string_lossy();
         plan_upload(source, join_remote(target_directory, &name), &mut items)
-            .map_err(|error| format!("Cannot read {}: {error}", source.display()))?;
+            .map_err(|error| format!("无法读取 {}: {error}", source.display()))?;
     }
 
     let mut stream = connect(&server, &password).map_err(|error| error.to_string())?;
@@ -420,18 +420,18 @@ pub fn upload(
         }
 
         let mut file = fs::File::open(local)
-            .map_err(|error| format!("Cannot open {}: {error}", local.display()))?;
+            .map_err(|error| format!("无法打开 {}: {error}", local.display()))?;
         let mut data = stream
             .put_with_stream(remote)
-            .map_err(|error| format!("Cannot upload {remote}: {error}"))?;
+            .map_err(|error| format!("无法上传 {remote}: {error}"))?;
         let completed = copy_with_progress(&mut file, &mut data, &reporter, &mut snapshot)
-            .map_err(|error| format!("Upload of {remote} failed: {error}"))?;
+            .map_err(|error| format!("上传 {remote} 失败：{error}"))?;
         if !completed {
             return Ok(TaskOutcome::Cancelled);
         }
         stream
             .finalize_put_stream(data)
-            .map_err(|error| format!("Upload of {remote} failed: {error}"))?;
+            .map_err(|error| format!("上传 {remote} 失败：{error}"))?;
         snapshot.items_done += 1;
     }
     let _ = stream.quit();
@@ -443,9 +443,7 @@ pub fn upload(
             } else {
                 fs::remove_file(source)
             };
-            removed.map_err(|error| {
-                format!("Uploaded, but cannot remove {}: {error}", source.display())
-            })?;
+            removed.map_err(|error| format!("已上传，无法移除 {}：{error}", source.display()))?;
         }
     }
 
@@ -500,7 +498,7 @@ pub fn download(
             size.unwrap_or(0),
             &mut items,
         )
-        .map_err(|error| format!("Cannot list {location}: {error}"))?;
+        .map_err(|error| format!("无法列出 {location}: {error}"))?;
     }
 
     let mut snapshot = ProgressSnapshot {
@@ -518,18 +516,18 @@ pub fn download(
 
         if size.is_none() {
             fs::create_dir_all(local)
-                .map_err(|error| format!("Cannot create {}: {error}", local.display()))?;
+                .map_err(|error| format!("无法创建 {}: {error}", local.display()))?;
             snapshot.items_done += 1;
             continue;
         }
 
         let mut file = fs::File::create(local)
-            .map_err(|error| format!("Cannot create {}: {error}", local.display()))?;
+            .map_err(|error| format!("无法创建 {}: {error}", local.display()))?;
         let mut data = stream
             .retr_as_stream(remote)
-            .map_err(|error| format!("Cannot download {remote}: {error}"))?;
+            .map_err(|error| format!("无法下载 {remote}: {error}"))?;
         let completed = copy_with_progress(&mut data, &mut file, &reporter, &mut snapshot)
-            .map_err(|error| format!("Download of {remote} failed: {error}"))?;
+            .map_err(|error| format!("下载 {remote} 失败：{error}"))?;
         if !completed {
             drop(file);
             let _ = fs::remove_file(local);
@@ -537,14 +535,14 @@ pub fn download(
         }
         stream
             .finalize_retr_stream(data)
-            .map_err(|error| format!("Download of {remote} failed: {error}"))?;
+            .map_err(|error| format!("下载 {remote} 失败：{error}"))?;
         snapshot.items_done += 1;
     }
 
     if delete_sources {
         for (location, is_directory, _) in &sources {
             remove_tree(&mut stream, split_location(location).1, *is_directory)
-                .map_err(|error| format!("Downloaded, but cannot remove {location}: {error}"))?;
+                .map_err(|error| format!("已下载，无法移除 {location}：{error}"))?;
         }
     }
     let _ = stream.quit();
