@@ -1,0 +1,30 @@
+name: Legion Windows preview
+on:
+  push:
+    branches: [feature/legion-handheld-zh]
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'kaister1231/PadCommander'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable test --locked --release
+      - run: cargo +stable build --locked --release
+      - name: Stage portable files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory preview
+          Copy-Item target/release/pad-commander.exe,LICENSE,assets/fonts/OFL.txt,assets/fonts/Noto-OFL.txt preview/
+          Set-Content preview/commit.txt $env:GITHUB_SHA
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PadCommander-Legion-ZH-win64-${{ github.sha }}
+          path: preview/
+          if-no-files-found: error
+          retention-days: 30
