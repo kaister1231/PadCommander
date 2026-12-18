@@ -32,7 +32,7 @@ pub struct SettingsModalState {
 
 impl SettingsModalState {
     pub fn move_focus(&mut self, movement: SelectionMovement) {
-        const LAST_INDEX: usize = 7;
+        const LAST_INDEX: usize = 10;
 
         self.focused_index = match movement {
             SelectionMovement::Up | SelectionMovement::PageUp => {
@@ -54,7 +54,10 @@ impl SettingsModalState {
             4 => SettingsModalFocus::Theme,
             5 => SettingsModalFocus::FontSize,
             6 => SettingsModalFocus::Weight,
-            7 => SettingsModalFocus::Quit,
+            7 => SettingsModalFocus::Diagnostics,
+            8 => SettingsModalFocus::Export,
+            9 => SettingsModalFocus::Location,
+            10 => SettingsModalFocus::Quit,
             _ => SettingsModalFocus::UiScale,
         }
     }
@@ -69,6 +72,9 @@ pub enum SettingsModalFocus {
     Theme,
     FontSize,
     Weight,
+    Diagnostics,
+    Export,
+    Location,
     Quit,
 }
 

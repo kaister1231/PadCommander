@@ -1,3 +1,4 @@
+use crate::diagnostics::{Event, Key, Navigation, record};
 use eframe::egui;
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use std::time::{Duration, Instant};
@@ -69,6 +70,43 @@ impl KeyboardInputManager {
         ctx.input(|input| {
             let mut actions = Vec::new();
 
+            if !context.text_input {
+                for event in &input.events {
+                    let egui::Event::Key {
+                        key,
+                        pressed,
+                        repeat: false,
+                        ..
+                    } = event
+                    else {
+                        continue;
+                    };
+                    let key = match key {
+                        egui::Key::Enter => Key::Enter,
+                        egui::Key::Escape => Key::Escape,
+                        egui::Key::Backspace => Key::Backspace,
+                        egui::Key::ArrowUp => Key::ArrowUp,
+                        egui::Key::ArrowDown => Key::ArrowDown,
+                        egui::Key::ArrowLeft => Key::ArrowLeft,
+                        egui::Key::ArrowRight => Key::ArrowRight,
+                        egui::Key::Tab => Key::Tab,
+                        egui::Key::Home => Key::Home,
+                        egui::Key::End => Key::End,
+                        egui::Key::PageUp => Key::PageUp,
+                        egui::Key::PageDown => Key::PageDown,
+                        egui::Key::F1 => Key::F1,
+                        egui::Key::F3 => Key::F3,
+                        egui::Key::F9 => Key::F9,
+                        egui::Key::F10 => Key::F10,
+                        _ => continue,
+                    };
+                    record(Event::Button {
+                        key,
+                        down: *pressed,
+                        lag_ms: 0,
+                    });
+                }
+            }
             // The native popup already receives keyboard input while it owns focus.
             if context.shell_menu {
                 if input.key_pressed(egui::Key::Escape) {
@@ -346,6 +384,23 @@ impl GamepadInputManager {
             }
             self.active_gamepad = Some(event.id);
 
+            if !context.text_input {
+                let down = matches!(event.event, EventType::ButtonPressed(..));
+                let lag_ms = event.time.elapsed().unwrap_or_default().as_millis() as u64;
+                match event.event {
+                    EventType::ButtonPressed(button, _) | EventType::ButtonReleased(button, _) => {
+                        log_button(button, down, lag_ms);
+                    }
+                    EventType::Connected => record(Event::Connected(true)),
+                    EventType::Disconnected => record(Event::Connected(false)),
+                    _ => {}
+                }
+            } else if matches!(event.event, EventType::Connected | EventType::Disconnected) {
+                record(Event::Connected(matches!(
+                    event.event,
+                    EventType::Connected
+                )));
+            }
             match event.event {
                 EventType::ButtonPressed(button, _) => {
                     if button == Button::East && browsing {
@@ -406,6 +461,22 @@ impl GamepadInputManager {
                 let pad = g.gamepad(id);
                 stick_direction(pad.value(Axis::LeftStickX), pad.value(Axis::LeftStickY))
             });
+        if !context.text_input && stick != self.stick {
+            for (direction, down) in [(self.stick, false), (stick, true)] {
+                let key = match direction {
+                    Some(Button::DPadUp) => Key::StickUp,
+                    Some(Button::DPadDown) => Key::StickDown,
+                    Some(Button::DPadLeft) => Key::StickLeft,
+                    Some(Button::DPadRight) => Key::StickRight,
+                    _ => continue,
+                };
+                record(Event::Button {
+                    key,
+                    down,
+                    lag_ms: 0,
+                });
+            }
+        }
         if browsing && stick != self.stick {
             match stick {
                 Some(Button::DPadLeft) => {
@@ -499,20 +570,55 @@ impl GamepadInputManager {
     }
 }
 
+fn log_button(button: Button, down: bool, lag_ms: u64) {
+    let key = match button {
+        Button::South => Key::A,
+        Button::East => Key::B,
+        Button::North => Key::Y,
+        Button::RightTrigger2 => Key::RT,
+        Button::LeftTrigger => Key::LB,
+        Button::RightTrigger => Key::RB,
+        Button::LeftThumb => Key::LeftThumb,
+        Button::Select => Key::Select,
+        Button::Start => Key::Start,
+        Button::DPadUp => Key::Up,
+        Button::DPadDown => Key::Down,
+        Button::DPadLeft => Key::Left,
+        Button::DPadRight => Key::Right,
+        _ => return,
+    };
+    record(Event::Button { key, down, lag_ms });
+}
+
 #[derive(Default)]
 struct BackGesture(Option<Instant>);
 
 impl BackGesture {
     fn press(&mut self, now: Instant, rt: bool) -> Option<CommanderAction> {
         self.0 = (!rt).then_some(now);
+        if rt {
+            record(Event::Gesture {
+                decision: Navigation::Forward,
+                held_ms: 0,
+            });
+        }
         rt.then_some(CommanderAction::GoForward)
     }
     fn poll(&mut self, now: Instant, released: bool) -> Option<CommanderAction> {
-        let held = now.duration_since(self.0?) >= Duration::from_millis(500);
+        let duration = now.duration_since(self.0?);
+        let held = duration >= Duration::from_millis(500);
         if !released && !held {
             return None;
         }
         self.0 = None;
+        record(Event::Gesture {
+            decision: if held {
+                Navigation::Parent
+            } else {
+                Navigation::Back
+            },
+            held_ms: duration.as_millis() as u64,
+        });
         Some(if held {
             CommanderAction::GoParent
         } else {
@@ -537,7 +643,7 @@ fn stick_direction(x: f32, y: f32) -> Option<Button> {
     })
 }
 
-fn action_for_button(button: Button, context: InputContext) -> Option<CommanderAction> {
+pub(crate) fn action_for_button(button: Button, context: InputContext) -> Option<CommanderAction> {
     if context.text_input {
         return match button {
             Button::South => Some(CommanderAction::TextInput(TextInputAction::PressFocusedKey)),

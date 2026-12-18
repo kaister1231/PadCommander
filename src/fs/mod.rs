@@ -1,3 +1,4 @@
+use crate::diagnostics::{Span, Stage};
 use crate::{
     platform,
     state::{FileEntry, FileEntryFlags, FileEntryKind},
@@ -10,8 +11,15 @@ use std::{
     fs::OpenOptions,
     io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::SystemTime,
 };
+
+#[cfg(test)]
+thread_local! {
+    pub static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static TEST_ROOTS: std::cell::RefCell<Option<Vec<PathBuf>>> = const { std::cell::RefCell::new(None) };
+}
 
 pub const ROOTS_LOCATION: &str = "";
 
@@ -29,11 +37,21 @@ impl VirtualFileSystem for LocalFileSystem {
     }
 
     fn list_location(&self, location: &str) -> Result<Vec<FileEntry>, VfsError> {
+        self.list_cancellable(location, &AtomicBool::new(false))
+    }
+}
+
+impl LocalFileSystem {
+    pub fn list_cancellable(
+        &self,
+        location: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<FileEntry>, VfsError> {
+        let mut span = Span::begin(Stage::Enumerate);
         if location == ROOTS_LOCATION {
             return Ok(list_drive_roots());
         }
-
-        list_directory(Path::new(location))
+        list_directory(Path::new(location), cancelled).inspect_err(|error| span.code = error.code())
     }
 }
 
@@ -111,6 +129,8 @@ pub fn location_exists(location: &str) -> bool {
         return true;
     }
 
+    #[cfg(test)]
+    PROBES.set(PROBES.get() + 1);
     Path::new(location).is_dir()
 }
 
@@ -118,7 +138,20 @@ pub fn get_free_space(location: &str) -> Option<u64> {
     if location == ROOTS_LOCATION {
         return None;
     }
+    #[cfg(test)]
+    PROBES.set(PROBES.get() + 1);
     platform::get_disk_free_space(Path::new(location))
+}
+
+pub fn startup_location(saved: Option<&str>, on_demand: bool) -> String {
+    // Even checking a saved folder or Documents can reconnect a mapped drive.
+    if on_demand {
+        return ROOTS_LOCATION.to_owned();
+    }
+    saved
+        .filter(|location| location_exists(location))
+        .map(str::to_owned)
+        .unwrap_or_else(|| default_open_location(&LocalFileSystem.initial_location()))
 }
 
 pub fn default_open_location(initial_location: &str) -> String {
@@ -139,27 +172,26 @@ fn user_profile_location() -> Option<String> {
 }
 
 fn list_drive_roots() -> Vec<FileEntry> {
-    platform::logical_drive_roots()
+    #[cfg(test)]
+    let roots = TEST_ROOTS
+        .with_borrow(Clone::clone)
+        .unwrap_or_else(platform::logical_drive_roots);
+    #[cfg(not(test))]
+    let roots = platform::logical_drive_roots();
+    roots
         .into_iter()
-        .map(|root| {
-            let letter = root.to_string_lossy().to_string();
-            let display_name = match platform::get_volume_label(&root) {
-                Some(label) => format!("{letter} ({label})"),
-                None => letter,
-            };
-            FileEntry {
-                display_name,
-                virtual_path: path_to_location(&root),
-                kind: FileEntryKind::Drive,
-                size: None,
-                modified: None,
-                flags: FileEntryFlags::default(),
-            }
+        .map(|root| FileEntry {
+            display_name: path_to_location(&root),
+            virtual_path: path_to_location(&root),
+            kind: FileEntryKind::Drive,
+            size: None,
+            modified: None,
+            flags: FileEntryFlags::default(),
         })
         .collect()
 }
 
-fn list_directory(path: &Path) -> Result<Vec<FileEntry>, VfsError> {
+fn list_directory(path: &Path, cancelled: &AtomicBool) -> Result<Vec<FileEntry>, VfsError> {
     let mut entries = Vec::new();
 
     if let Some(parent) = path.parent() {
@@ -182,10 +214,17 @@ fn list_directory(path: &Path) -> Result<Vec<FileEntry>, VfsError> {
         });
     }
 
-    for entry in fs::read_dir(path).map_err(|source| VfsError::ReadDirectory {
+    #[cfg(test)]
+    PROBES.set(PROBES.get() + 1);
+    let mut directory = fs::read_dir(path).map_err(|source| VfsError::ReadDirectory {
         location: path_to_location(path),
         source,
-    })? {
+    })?;
+    while !cancelled.load(Ordering::Acquire) {
+        let Some(entry) = directory.next() else { break };
+        if cancelled.load(Ordering::Acquire) {
+            break;
+        }
         let entry = entry.map_err(|source| VfsError::ReadDirectoryEntry {
             location: path_to_location(path),
             source,
@@ -217,6 +256,7 @@ fn list_directory(path: &Path) -> Result<Vec<FileEntry>, VfsError> {
         });
     }
 
+    let _sort = Span::begin(Stage::Sort);
     sort_entries(&mut entries);
     Ok(entries)
 }
@@ -343,6 +383,14 @@ pub enum VfsError {
 }
 
 impl VfsError {
+    pub fn code(&self) -> i32 {
+        match self {
+            Self::ReadDirectory { source, .. } | Self::ReadDirectoryEntry { source, .. } => {
+                source.raw_os_error().unwrap_or(-1)
+            }
+            _ => -1,
+        }
+    }
     pub fn user_message(&self) -> String {
         match self {
             VfsError::ReadDirectory { location, source }
@@ -445,6 +493,7 @@ mod tests {
             entry("alpha", FileEntryKind::Directory),
         ];
 
+        let _sort = Span::begin(Stage::Sort);
         sort_entries(&mut entries);
 
         let names: Vec<_> = entries

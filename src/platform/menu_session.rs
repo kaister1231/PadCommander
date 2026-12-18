@@ -86,6 +86,20 @@ impl Gate {
     }
 
     pub fn status(&mut self, now: Instant, focused: bool) -> Option<&'static str> {
+        use crate::diagnostics::{Event, Shell, record};
+        if !matches!(self.phase, Phase::Closed | Phase::Detached) {
+            if now >= self.deadline {
+                record(Event::Shell {
+                    step: Shell::Timeout,
+                    code: 0,
+                });
+            } else if !focused && self.phase != Phase::Invoking {
+                record(Event::Shell {
+                    step: Shell::LostFocus,
+                    code: 0,
+                });
+            }
+        }
         let reason = match self.phase {
             Phase::Closed => "已关闭 Windows 菜单",
             Phase::Detached => "已返回列表，已提交的 Windows 命令可能仍在处理",

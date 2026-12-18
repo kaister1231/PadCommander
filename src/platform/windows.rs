@@ -1,6 +1,7 @@
+use crate::diagnostics::{Span, Stage};
 use std::env;
 use std::path::PathBuf;
-use windows_sys::Win32::Storage::FileSystem::{GetLogicalDrives, GetVolumeInformationW};
+use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
 use windows_sys::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, SHFILEOPSTRUCTW, SHFileOperationW,
 };
@@ -26,8 +27,12 @@ pub fn config_dir() -> PathBuf {
 }
 
 pub fn logical_drive_roots() -> Vec<PathBuf> {
+    let mut drives = Span::begin(Stage::Drives);
     // SAFETY: GetLogicalDrives takes no pointers and has no caller-side preconditions.
     let drive_mask = unsafe { GetLogicalDrives() };
+    if drive_mask == 0 {
+        drives.error(&std::io::Error::last_os_error());
+    }
     let mut roots = Vec::new();
 
     for index in 0..26 {
@@ -38,42 +43,6 @@ pub fn logical_drive_roots() -> Vec<PathBuf> {
     }
 
     roots
-}
-
-pub fn get_volume_label(root: &std::path::Path) -> Option<String> {
-    let root_wide: Vec<u16> = {
-        use std::os::windows::ffi::OsStrExt;
-        root.as_os_str().encode_wide().chain([0]).collect()
-    };
-    let mut name_buf = vec![0u16; 256];
-
-    // SAFETY: root_wide is a valid NUL-terminated UTF-16 path; name_buf is a valid output buffer.
-    let ok = unsafe {
-        GetVolumeInformationW(
-            root_wide.as_ptr(),
-            name_buf.as_mut_ptr(),
-            name_buf.len() as u32,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-
-    if ok == 0 {
-        return None;
-    }
-
-    let len = name_buf
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(name_buf.len());
-    if len == 0 {
-        return None;
-    }
-
-    String::from_utf16(&name_buf[..len]).ok()
 }
 
 pub fn delete_to_recycle_bin(paths: &[PathBuf]) -> Result<(), String> {
@@ -220,6 +189,7 @@ pub fn get_disk_free_space(path: &std::path::Path) -> Option<u64> {
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
     let path_wide: Vec<u16> = wide_null(path);
+    let mut disk = Span::begin(Stage::DiskSpace);
     let mut free_bytes = 0u64;
 
     // SAFETY: GetDiskFreeSpaceExW receives a valid, NUL-terminated UTF-16 path
@@ -233,7 +203,12 @@ pub fn get_disk_free_space(path: &std::path::Path) -> Option<u64> {
         )
     };
 
-    if result != 0 { Some(free_bytes) } else { None }
+    if result != 0 {
+        Some(free_bytes)
+    } else {
+        disk.error(&std::io::Error::last_os_error());
+        None
+    }
 }
 
 use crate::{

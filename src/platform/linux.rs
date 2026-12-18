@@ -1,3 +1,4 @@
+use crate::diagnostics::{Span, Stage};
 use std::{
     env,
     ffi::CString,
@@ -24,6 +25,7 @@ pub fn config_dir() -> PathBuf {
 }
 
 pub fn logical_drive_roots() -> Vec<PathBuf> {
+    let _drives = Span::begin(Stage::Drives);
     let mut roots = vec![PathBuf::from("/")];
     roots.extend(home_dir());
 
@@ -49,10 +51,6 @@ pub fn logical_drive_roots() -> Vec<PathBuf> {
     roots
 }
 
-pub fn get_volume_label(_root: &Path) -> Option<String> {
-    None
-}
-
 pub fn delete_to_recycle_bin(paths: &[PathBuf]) -> Result<(), String> {
     trash::delete_all(paths).map_err(|error| format!("Move to Trash failed: {error}"))
 }
@@ -76,11 +74,13 @@ pub fn create_shortcut(
 
 pub fn get_disk_free_space(path: &Path) -> Option<u64> {
     let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut disk = Span::begin(Stage::DiskSpace);
     let mut stats = MaybeUninit::<libc::statvfs>::uninit();
 
     // SAFETY: path is a valid NUL-terminated C string and stats points to writable memory
     // large enough for a statvfs struct.
     if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        disk.error(&std::io::Error::last_os_error());
         return None;
     }
 

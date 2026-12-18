@@ -1,3 +1,4 @@
+use crate::diagnostics::{self, Event, Modal, Navigation, Span, Stage};
 use crate::{
     action::{CommanderAction, TextInputAction, TextInputPurpose},
     fs::{self, LocalFileSystem, VirtualFileSystem},
@@ -15,6 +16,8 @@ use std::{
 };
 
 mod dialogs;
+mod directory;
+use directory::{DirectoryAccess, Visit};
 mod pane;
 mod text_input;
 
@@ -78,10 +81,13 @@ pub struct AppState {
     pub right_pane: PaneState,
     pub active_pane: PaneSide,
     pub status: String,
+    pub diagnostic_feedback: String,
+    export_result: Option<mpsc::Receiver<std::io::Result<PathBuf>>>,
     #[cfg(windows)]
     pub shell_menu: Option<platform::shell_menu::Session>,
     pub dialog: DialogState,
     pub show_input_help: bool,
+    access: DirectoryAccess,
     pub local_file_system: LocalFileSystem,
     pub task_manager: TaskManager,
     pub delete_tasks: BTreeMap<u64, DeleteTaskContext>,
@@ -123,19 +129,13 @@ pub struct DeleteTaskContext {
 impl AppState {
     pub fn new() -> Self {
         let local_file_system = LocalFileSystem;
-        let initial_location = local_file_system.initial_location();
         let settings_path = settings::config_file_path();
         let mut settings = settings::load().unwrap_or_default().sanitize();
-        let left_location = settings
-            .last_left_pane_location
-            .clone()
-            .filter(|location| fs::location_exists(location))
-            .unwrap_or_else(|| fs::default_open_location(&initial_location));
-        let right_location = settings
-            .last_right_pane_location
-            .clone()
-            .filter(|location| fs::location_exists(location))
-            .unwrap_or_else(|| fs::default_open_location(&initial_location));
+        diagnostics::init(settings.diagnostics_enabled);
+        let left_location =
+            fs::startup_location(settings.last_left_pane_location.as_deref(), cfg!(windows));
+        let right_location =
+            fs::startup_location(settings.last_right_pane_location.as_deref(), cfg!(windows));
         settings.last_left_pane_location = Some(left_location.clone());
         settings.last_right_pane_location = Some(right_location.clone());
         let (ftp_events_tx, ftp_events_rx) = mpsc::channel();
@@ -148,6 +148,7 @@ impl AppState {
             status: "短按 B 后退，长按返回上级，RT+B 前进".to_owned(),
             dialog: DialogState::None,
             show_input_help: false,
+            access: DirectoryAccess::new(cfg!(windows)),
             local_file_system,
             task_manager: TaskManager::default(),
             delete_tasks: BTreeMap::new(),
@@ -158,6 +159,8 @@ impl AppState {
             ftp_sessions: BTreeMap::new(),
             ftp_events_tx,
             ftp_events_rx,
+            diagnostic_feedback: String::new(),
+            export_result: None,
             #[cfg(windows)]
             shell_menu: None,
         };
@@ -171,10 +174,71 @@ impl AppState {
         self.active_pane.label()
     }
 
+    pub fn diagnostic_modal(&self) -> Modal {
+        #[cfg(windows)]
+        if self.shell_menu.is_some() {
+            return Modal::Shell;
+        }
+        if self.directory_pending() {
+            return Modal::Progress;
+        }
+        if self.show_input_help {
+            return Modal::Help;
+        }
+        match self.dialog {
+            DialogState::None => Modal::List,
+            DialogState::Message { .. } => Modal::Message,
+            DialogState::TextInput(_) => Modal::Input,
+            DialogState::CommandMenu(_) => Modal::Actions,
+            DialogState::Settings(_) => Modal::Settings,
+            DialogState::Favourites(_) => Modal::Favourites,
+            DialogState::FtpServers(_) => Modal::ListDialog,
+            DialogState::Decompress(_) => Modal::Decompress,
+            DialogState::SortBy(_) => Modal::Sort,
+            DialogState::OperationProgress(_) => Modal::Progress,
+            _ => Modal::Confirmation,
+        }
+    }
+
     pub fn dispatch_action(&mut self, action: CommanderAction) -> DispatchResult {
+        let navigation = match &action {
+            CommanderAction::GoParent => Some(Navigation::Parent),
+            CommanderAction::GoBack => Some(Navigation::Back),
+            CommanderAction::GoForward => Some(Navigation::Forward),
+            CommanderAction::OpenSelected => Some(Navigation::Open),
+            CommanderAction::Confirm => Some(Navigation::Open),
+            CommanderAction::Cancel => Some(Navigation::Cancel),
+            CommanderAction::MoveSelectionUp => Some(Navigation::Up),
+            CommanderAction::MoveSelectionDown => Some(Navigation::Down),
+            CommanderAction::MenuLeft => Some(Navigation::Left),
+            CommanderAction::MenuRight => Some(Navigation::Right),
+            CommanderAction::ActivatePane(PaneSide::Left) => Some(Navigation::Left),
+            CommanderAction::ActivatePane(PaneSide::Right) => Some(Navigation::Right),
+            CommanderAction::SwitchPane => Some(Navigation::SwitchPane),
+            CommanderAction::OpenCommandPalette => Some(Navigation::Actions),
+            CommanderAction::OpenSettings => Some(Navigation::Settings),
+            CommanderAction::Refresh => Some(Navigation::Refresh),
+            CommanderAction::MoveSelectionPageUp => Some(Navigation::PageUp),
+            CommanderAction::MoveSelectionPageDown => Some(Navigation::PageDown),
+            CommanderAction::MoveSelectionHome => Some(Navigation::Home),
+            CommanderAction::MoveSelectionEnd => Some(Navigation::End),
+            _ => None,
+        };
+        if let Some(nav) = navigation
+            && !self.text_dialog_is_open()
+        {
+            diagnostics::record(Event::Dispatch(nav));
+        }
         #[cfg(windows)]
         if let Some(menu) = &self.shell_menu {
             menu.route(&action);
+            return DispatchResult::default();
+        }
+        if self.directory_pending() && !matches!(action, CommanderAction::QuitDevelopment) {
+            if matches!(action, CommanderAction::Cancel | CommanderAction::GoBack) {
+                self.access.pending = None;
+                self.status = "已取消打开目录".into();
+            }
             return DispatchResult::default();
         }
         match action {
@@ -236,6 +300,9 @@ impl AppState {
                 if self.dialog == DialogState::None && !self.show_input_help {
                     let side = self.active_pane;
                     let parent = self.parent_of(side, &self.pane(side).current_location);
+                    if self.start_directory(&parent, Visit::Parent) {
+                        return DispatchResult::default();
+                    }
                     self.push_navigation_history(side, &parent);
                     self.go_parent(side);
                 }
@@ -243,7 +310,11 @@ impl AppState {
             CommanderAction::GoForward => {
                 if self.dialog == DialogState::None && !self.show_input_help {
                     let side = self.active_pane;
-                    while let Some(next) = self.pane_mut(side).forward_history.pop() {
+                    while let Some(next) = self.pane(side).forward_history.last().cloned() {
+                        if self.start_directory(&next.location, Visit::Forward) {
+                            break;
+                        }
+                        self.pane_mut(side).forward_history.pop();
                         if self.location_exists(side, &next.location) {
                             let current = self.pane(side).navigation_snapshot();
                             self.pane_mut(side).navigation_history.push(current);
@@ -262,7 +333,10 @@ impl AppState {
                 pane.needs_scroll_to_selected = false;
             }
             CommanderAction::Refresh => {
-                self.refresh_pane(self.active_pane);
+                let location = self.active_pane().current_location.clone();
+                if !self.start_directory(&location, Visit::Refresh) {
+                    self.refresh_pane(self.active_pane);
+                }
             }
             CommanderAction::ToggleMarkSelected => {
                 if matches!(self.dialog, DialogState::Favourites(_)) {
@@ -365,6 +439,31 @@ impl AppState {
                     .saturating_add_signed(step)
                     .clamp(14, 20);
                 self.persist_settings("已调整字号");
+            }
+            CommanderAction::ToggleDiagnostics => {
+                self.settings.diagnostics_enabled = !self.settings.diagnostics_enabled;
+                diagnostics::enable(self.settings.diagnostics_enabled);
+                self.persist_settings(if self.settings.diagnostics_enabled {
+                    "已开启本地诊断日志"
+                } else {
+                    "已关闭诊断日志，保留已有记录"
+                });
+                self.diagnostic_feedback.clone_from(&self.status);
+            }
+            CommanderAction::ExportDiagnostics => {
+                if self.export_result.is_none() {
+                    self.export_result = diagnostics::export();
+                }
+                self.diagnostic_feedback = if self.export_result.is_some() {
+                    "正在导出最近两次会话…"
+                } else {
+                    "导出失败，日志服务不可用或繁忙"
+                }
+                .into();
+            }
+            CommanderAction::DiagnosticsLocation => {
+                self.diagnostic_feedback =
+                    format!("日志位置：{}", diagnostics::directory().display());
             }
             CommanderAction::ToggleBold => {
                 self.settings.bold_text = !self.settings.bold_text;
@@ -526,6 +625,24 @@ impl AppState {
     }
 
     pub fn poll_tasks(&mut self) {
+        self.poll_directory();
+        if let Some(rx) = &self.export_result {
+            let feedback = match rx.try_recv() {
+                Ok(Ok(path)) => Some(format!("导出成功：{}", path.display())),
+                Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                    Some("导出失败，尚无可用日志".into())
+                }
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => {
+                    Some("导出失败，请检查磁盘空间和写入权限".into())
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(message) = feedback {
+                self.export_result = None;
+                self.status.clone_from(&message);
+                self.diagnostic_feedback = message;
+            }
+        }
         while let Ok(event) = self.ftp_events_rx.try_recv() {
             match event {
                 FtpEvent::Listed {
@@ -1569,6 +1686,9 @@ impl AppState {
     }
 
     fn navigate_active_pane(&mut self, location: String) {
+        if self.start_directory(&location, Visit::Open) {
+            return;
+        }
         let active_pane = self.active_pane;
         let previous_location = self.pane(active_pane).current_location.clone();
         self.push_navigation_history(active_pane, &location);
@@ -1608,7 +1728,11 @@ impl AppState {
     }
 
     fn go_back_or_parent(&mut self, side: PaneSide) {
-        while let Some(snapshot) = self.pane_mut(side).navigation_history.pop() {
+        while let Some(snapshot) = self.pane(side).navigation_history.last().cloned() {
+            if self.start_directory(&snapshot.location, Visit::Back) {
+                return;
+            }
+            self.pane_mut(side).navigation_history.pop();
             if self.location_exists(side, &snapshot.location) {
                 self.pane_mut(side).current_location = snapshot.location.clone();
                 self.remember_pane_location(side);
@@ -1626,25 +1750,43 @@ impl AppState {
             }
         }
 
-        self.go_parent(side);
+        let target = self.parent_of(side, &self.pane(side).current_location);
+        if !self.start_directory(&target, Visit::Back) {
+            self.go_parent(side);
+        }
     }
 
     fn go_parent(&mut self, side: PaneSide) {
+        let mut span = Span::begin(Stage::Parent);
         let parent = self.parent_of(side, &self.pane(side).current_location);
         self.pane_mut(side).current_location = parent;
         self.remember_pane_location(side);
         self.refresh_pane(side);
+        if matches!(self.pane(side).load_state, PaneLoadState::Error(_)) {
+            span.code = -1;
+        }
     }
 
     fn refresh_pane(&mut self, side: PaneSide) {
         let location = self.pane(side).current_location.clone();
         if !ftp::is_ftp_location(&location) {
+            let mut refresh = Span::begin(Stage::Refresh);
             self.ftp_sessions.remove(&side);
             let result = self
                 .local_file_system
                 .list_location(&location)
-                .map_err(|error| error.user_message());
-            self.pane_mut(side).cached_free_space = fs::get_free_space(&location);
+                .map_err(|error| {
+                    refresh.code = error.code();
+                    error.user_message()
+                });
+            self.pane_mut(side).cached_free_space =
+                if location == fs::ROOTS_LOCATION || result.is_err() {
+                    None
+                } else {
+                    fs::get_free_space(&location)
+                };
+            let mut apply = Span::begin(Stage::ApplyListing);
+            apply.code = refresh.code;
             self.apply_listing(side, &location, result);
             return;
         }
@@ -1723,6 +1865,9 @@ impl AppState {
 
     fn location_exists(&self, side: PaneSide, location: &str) -> bool {
         if !ftp::is_ftp_location(location) {
+            if self.access.on_demand {
+                return location == fs::ROOTS_LOCATION;
+            }
             return fs::location_exists(location);
         }
 
@@ -1826,6 +1971,10 @@ impl AppState {
                 SettingsModalFocus::Weight => {
                     self.dispatch_action(CommanderAction::ToggleBold);
                 }
+                SettingsModalFocus::Diagnostics => {
+                    self.dispatch_action(CommanderAction::ToggleDiagnostics);
+                }
+                SettingsModalFocus::Export | SettingsModalFocus::Location => {}
                 SettingsModalFocus::Quit => {
                     self.status = "按 A 或 Enter 退出".to_owned();
                 }
@@ -1848,6 +1997,15 @@ impl AppState {
             SettingsModalFocus::Theme => self.cycle_theme(true),
             SettingsModalFocus::FontSize | SettingsModalFocus::Weight => {
                 self.adjust_focused_setting(UI_SCALE_STEP)
+            }
+            SettingsModalFocus::Diagnostics => {
+                return self.dispatch_action(CommanderAction::ToggleDiagnostics);
+            }
+            SettingsModalFocus::Export => {
+                return self.dispatch_action(CommanderAction::ExportDiagnostics);
+            }
+            SettingsModalFocus::Location => {
+                return self.dispatch_action(CommanderAction::DiagnosticsLocation);
             }
             SettingsModalFocus::Quit => {
                 self.status = "正在退出".to_owned();
@@ -1966,6 +2124,9 @@ impl AppState {
         };
         let location = self.settings.favourites[index].clone();
 
+        if self.start_directory(&location, Visit::Open) {
+            return;
+        }
         match self.local_file_system.list_location(&location) {
             Ok(_) => {
                 self.dialog = DialogState::None;
@@ -2025,7 +2186,7 @@ impl AppState {
     fn remember_pane_location(&mut self, side: PaneSide) {
         let location = self.pane(side).current_location.clone();
         // Server sessions are not restored on launch, so only local folders are remembered.
-        if ftp::is_ftp_location(&location) {
+        if self.access.on_demand || ftp::is_ftp_location(&location) {
             return;
         }
         match side {
@@ -2046,9 +2207,11 @@ impl AppState {
     }
 
     fn persist_settings(&mut self, success_status: &str) {
+        let mut save = Span::begin(Stage::SaveSettings);
         match settings::save_to_path(&self.settings, &self.settings_path) {
             Ok(()) => self.status = success_status.to_owned(),
             Err(error) => {
+                save.error(&error);
                 self.status = format!("无法保存设置到 {}：{error}", self.settings_path.display());
             }
         }
@@ -2070,11 +2233,16 @@ impl AppState {
         matches!(self.dialog, DialogState::Favourites(_))
     }
 
+    pub fn directory_pending(&self) -> bool {
+        self.access.pending.is_some()
+    }
+
     pub fn modal_is_active(&self) -> bool {
-        !matches!(
-            self.dialog,
-            DialogState::None | DialogState::TextInput(_) | DialogState::Settings(_)
-        )
+        self.directory_pending()
+            || !matches!(
+                self.dialog,
+                DialogState::None | DialogState::TextInput(_) | DialogState::Settings(_)
+            )
     }
 
     pub fn can_create_shortcut_in_other_pane(&self) -> bool {
@@ -2107,6 +2275,7 @@ impl AppState {
         let current_location = self.pane(side).current_location.clone();
         let return_location = match self.ftp_sessions.get(&side) {
             Some(session) => session.return_location.clone(),
+            None if self.access.on_demand => fs::ROOTS_LOCATION.to_owned(),
             None => current_location,
         };
         let location = server.start_location();
@@ -2354,6 +2523,7 @@ mod tests {
             status: String::new(),
             dialog: DialogState::None,
             show_input_help: false,
+            access: DirectoryAccess::new(false),
             local_file_system: LocalFileSystem,
             task_manager: TaskManager::default(),
             delete_tasks: BTreeMap::new(),
@@ -2364,9 +2534,193 @@ mod tests {
             ftp_sessions: BTreeMap::new(),
             ftp_events_tx,
             ftp_events_rx,
+            diagnostic_feedback: String::new(),
+            export_result: None,
             #[cfg(windows)]
             shell_menu: None,
         }
+    }
+
+    fn mapped_drives() -> AppState {
+        let mut state = test_state();
+        state.access = DirectoryAccess::new(true);
+        fs::TEST_ROOTS.set(Some(vec![r"C:\".into(), r"Z:\".into()]));
+        fs::PROBES.set(0);
+        for side in [PaneSide::Left, PaneSide::Right] {
+            state.pane_mut(side).current_location = fs::startup_location(Some(r"Z:\backup"), true);
+            state.refresh_pane(side);
+        }
+        state
+    }
+
+    fn wait_directory(state: &mut AppState) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while state.access.pending.is_some() {
+            assert!(std::time::Instant::now() < deadline);
+            state.poll_tasks();
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn drive_browsing_never_queries_paths_and_failed_open_is_not_retried() {
+        use CommanderAction::*;
+        let mut state = mapped_drives();
+        let (tx, rx) = mpsc::channel();
+        state.access.read = Some(Arc::new(move |target| {
+            tx.send(target).unwrap();
+            Err(53)
+        }));
+        for _ in 0..2 {
+            for action in [
+                MoveSelectionHome,
+                MoveSelectionDown,
+                Refresh,
+                GoParent,
+                SwitchPane,
+            ] {
+                state.dispatch_action(action);
+                state.poll_tasks();
+            }
+        }
+        for pane in [&state.left_pane, &state.right_pane] {
+            assert_eq!(pane.entries.len(), 2);
+            assert_eq!(pane.selected_entry().unwrap().display_name, r"Z:\");
+            assert_eq!(pane.cached_free_space, None);
+        }
+        assert_eq!(fs::PROBES.get(), 0);
+        assert!(rx.try_recv().is_err());
+        assert!(state.access.pending.is_none());
+        state.dispatch_action(OpenSelected);
+        wait_directory(&mut state);
+        assert!(state.status.contains("53"));
+        assert_eq!(rx.try_recv().unwrap(), r"Z:\");
+        state.dispatch_action(Refresh);
+        for _ in 0..50 {
+            state.poll_tasks();
+        }
+        assert!(rx.try_recv().is_err());
+        assert!(state.left_pane.navigation_history.is_empty());
+        assert_eq!(state.left_pane.selected_index, 1);
+        assert_eq!(fs::PROBES.get(), 0);
+    }
+
+    #[test]
+    fn delayed_drive_cancel_ignores_late_result_preserves_history_and_never_joins() {
+        use crate::input::{InputContext, action_for_button};
+        use CommanderAction::*;
+        use gilrs::Button;
+        let mut state = mapped_drives();
+        let (started, ready) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let blocked = std::sync::Mutex::new(blocked);
+        let (done, finished) = mpsc::channel();
+        let slow = Arc::new(move |_: String| {
+            started.send(()).unwrap();
+            let _ = blocked.lock().unwrap().recv_timeout(Duration::from_secs(5));
+            let _ = done.send(());
+            Ok((vec![test_entry("stale")], Some(7)))
+        });
+        state.access.read = Some(slow.clone());
+        state.dispatch_action(MoveSelectionEnd);
+        state.dispatch_action(OpenSelected);
+        ready.recv_timeout(Duration::from_secs(3)).unwrap();
+        let context = InputContext {
+            modal: state.modal_is_active(),
+            ..Default::default()
+        };
+        state.dispatch_action(action_for_button(Button::East, context).unwrap());
+        assert!(state.access.pending.is_none());
+        for action in [Refresh, SwitchPane, Refresh, SwitchPane, MoveSelectionHome] {
+            state.dispatch_action(action);
+        }
+        state.access.read = Some(Arc::new(|_| Ok((vec![parent_entry()], Some(42)))));
+        state.dispatch_action(OpenSelected);
+        wait_directory(&mut state);
+        release.send(()).unwrap();
+        finished.recv_timeout(Duration::from_secs(3)).unwrap();
+        state.poll_tasks();
+        assert_eq!(state.left_pane.current_location, r"C:\");
+        assert_eq!(state.left_pane.cached_free_space, Some(42));
+        state.dispatch_action(GoBack);
+        assert_eq!(state.left_pane.current_location, fs::ROOTS_LOCATION);
+        state.dispatch_action(GoForward);
+        wait_directory(&mut state);
+        assert_eq!(state.left_pane.current_location, r"C:\");
+        state.dispatch_action(GoBack);
+        state.access.read = Some(slow);
+        state.dispatch_action(GoForward);
+        ready.recv_timeout(Duration::from_secs(3)).unwrap();
+        let start = std::time::Instant::now();
+        drop(state);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn explicit_favourite_reads_once_and_parent_uses_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("掌机 test");
+        std::fs::create_dir(&child).unwrap();
+        let mut state = mapped_drives();
+        state
+            .settings
+            .favourites
+            .push(child.to_string_lossy().into_owned());
+        state.dispatch_action(CommanderAction::OpenFavourites);
+        assert!(!state.directory_pending());
+        state.dispatch_action(CommanderAction::OpenFocusedFavourite);
+        assert!(state.directory_pending());
+        wait_directory(&mut state);
+        assert_eq!(state.left_pane.current_location, child.to_string_lossy());
+        state.dispatch_action(CommanderAction::GoParent);
+        assert!(state.directory_pending());
+        wait_directory(&mut state);
+        assert_eq!(
+            state.left_pane.current_location,
+            dir.path().to_string_lossy()
+        );
+        assert_eq!(fs::PROBES.get(), 0);
+    }
+
+    #[test]
+    fn settings_gamepad_can_disable_export_and_view_diagnostic_location() {
+        use crate::input::{InputContext, action_for_button};
+        use gilrs::Button;
+        let mut state = test_state();
+        let dir = tempfile::tempdir().unwrap();
+        state.settings_path = dir.path().join("settings.json");
+        state.dispatch_action(action_for_button(Button::Start, InputContext::default()).unwrap());
+        let context = InputContext {
+            settings: state.settings_dialog_is_open(),
+            ..Default::default()
+        };
+        for _ in 0..7 {
+            state.dispatch_action(CommanderAction::MoveSelectionDown);
+        }
+        state.dispatch_action(action_for_button(Button::South, context).unwrap());
+        assert!(
+            !settings::load_from_path(&state.settings_path)
+                .unwrap()
+                .diagnostics_enabled
+        );
+        state.dispatch_action(CommanderAction::MoveSelectionDown);
+        let (tx, rx) = mpsc::channel();
+        state.export_result = Some(rx);
+        state.dispatch_action(action_for_button(Button::South, context).unwrap());
+        assert!(state.diagnostic_feedback.contains("正在导出"));
+        tx.send(Ok(dir.path().join("export.jsonl"))).unwrap();
+        state.poll_tasks();
+        assert!(state.diagnostic_feedback.contains("导出成功"));
+        state.dispatch_action(CommanderAction::MoveSelectionDown);
+        state.dispatch_action(action_for_button(Button::South, context).unwrap());
+        assert!(state.diagnostic_feedback.contains("diagnostics"));
+        let (tx, rx) = mpsc::channel();
+        state.export_result = Some(rx);
+        tx.send(Err(std::io::ErrorKind::PermissionDenied.into()))
+            .unwrap();
+        state.poll_tasks();
+        assert!(state.diagnostic_feedback.contains("导出失败"));
     }
 
     #[test]
@@ -2544,7 +2898,7 @@ mod tests {
         let mut state = test_state();
 
         state.dispatch_action(CommanderAction::OpenSettings);
-        for _ in 0..7 {
+        for _ in 0..10 {
             state.dispatch_action(CommanderAction::MoveSelectionDown);
         }
         let result = state.dispatch_action(CommanderAction::Confirm);

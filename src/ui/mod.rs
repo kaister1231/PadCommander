@@ -625,6 +625,21 @@ fn modal_overlay(
     images: &ButtonImages,
     tc: &ThemeColors,
 ) {
+    if state.directory_pending() {
+        paint_scrim(ctx, "connecting", tc);
+        egui::Area::new(egui::Id::new("opening_directory"))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                modal_frame(tc).show(ui, |ui| {
+                    ui.heading("正在连接并读取目录…");
+                    if ui.button("取消 (B / Esc)").clicked() {
+                        actions.push(CommanderAction::Cancel);
+                    }
+                });
+            });
+        return;
+    }
     if let DialogState::CommandMenu(menu) = &state.dialog {
         render_command_sheet(ctx, state, menu, actions, images, tc);
         return;
@@ -725,6 +740,7 @@ fn modal_overlay(
                         render_transfer_conflict(ui, conflict, actions, images, tc);
                     }
                     DialogState::Settings(settings_modal) => {
+                        ui.set_max_width(560.0);
                         ui.heading("设置");
                         ui.add_space(8.0);
                         settings_row(
@@ -860,6 +876,38 @@ fn modal_overlay(
                                 }
                             },
                         );
+                        ui.horizontal(|ui| {
+                            let log_label = if state.settings.diagnostics_enabled {
+                                "本地诊断日志：开"
+                            } else {
+                                "本地诊断日志：关"
+                            };
+                            for (focus, label, action) in [
+                                (
+                                    SettingsModalFocus::Diagnostics,
+                                    log_label,
+                                    CommanderAction::ToggleDiagnostics,
+                                ),
+                                (
+                                    SettingsModalFocus::Export,
+                                    "导出诊断日志",
+                                    CommanderAction::ExportDiagnostics,
+                                ),
+                                (
+                                    SettingsModalFocus::Location,
+                                    "查看位置",
+                                    CommanderAction::DiagnosticsLocation,
+                                ),
+                            ] {
+                                let selected = settings_modal.focused_setting() == focus;
+                                if ui.selectable_label(selected, label).clicked() {
+                                    actions.push(action);
+                                }
+                            }
+                        });
+                        if !state.diagnostic_feedback.is_empty() {
+                            ui.add(egui::Label::new(&state.diagnostic_feedback).wrap());
+                        }
                         {
                             let focused =
                                 settings_modal.focused_setting() == SettingsModalFocus::Quit;
@@ -894,12 +942,7 @@ fn modal_overlay(
                         } else {
                             for (index, favourite) in state.settings.favourites.iter().enumerate() {
                                 let focused = index == favourites.focused_index;
-                                let exists = std::path::Path::new(favourite).is_dir();
-                                let label = if exists {
-                                    crate::fs::location_label(favourite).to_owned()
-                                } else {
-                                    format!("{}（已失效）", crate::fs::location_label(favourite))
-                                };
+                                let label = crate::fs::location_label(favourite);
                                 let mut button = egui::Button::new(label);
                                 if focused {
                                     button = button

@@ -80,6 +80,8 @@ impl Theme {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default = "default_diagnostics_enabled")]
+    pub diagnostics_enabled: bool,
     #[serde(default = "default_font_size")]
     pub font_size: u8,
     #[serde(default)]
@@ -108,6 +110,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            diagnostics_enabled: true,
             programs: vec![],
             font_size: default_font_size(),
             bold_text: false,
@@ -134,6 +137,9 @@ impl Settings {
     }
 }
 
+fn default_diagnostics_enabled() -> bool {
+    true
+}
 fn default_font_size() -> u8 {
     16
 }
@@ -184,6 +190,7 @@ mod tests {
     #[test]
     fn settings_round_trip_serializes_all_persistent_fields() {
         let settings = Settings {
+            diagnostics_enabled: true,
             programs: vec![],
             font_size: default_font_size(),
             bold_text: false,
@@ -216,6 +223,7 @@ mod tests {
         let settings: Settings =
             serde_json::from_str(r#"{"ui_scale":1.25}"#).expect("deserialize old settings");
 
+        assert!(settings.diagnostics_enabled);
         assert_eq!(settings.ui_scale, 1.25);
         assert!(settings.use_recycle_bin);
         assert!(!settings.show_hidden_files);
@@ -228,6 +236,7 @@ mod tests {
     #[test]
     fn sanitize_clamps_scale_and_deduplicates_favourites() {
         let settings = Settings {
+            diagnostics_enabled: true,
             programs: vec![],
             font_size: default_font_size(),
             bold_text: false,

@@ -1,3 +1,4 @@
+use crate::diagnostics::{self, Event, Modal, Stage};
 use eframe::egui;
 
 use crate::{
@@ -13,6 +14,8 @@ pub const APP_TITLE: &str = "PadCommander 掌机版";
 
 pub struct PadCommanderApp {
     state: AppState,
+    last_modal: Option<Modal>,
+    last_focus: Option<bool>,
     input_manager: input::InputManager,
 }
 
@@ -26,11 +29,14 @@ impl PadCommanderApp {
 
         Self {
             state,
+            last_modal: None,
+            last_focus: None,
             input_manager: input::InputManager::new(),
         }
     }
 
     fn handle_action(&mut self, ctx: &egui::Context, action: CommanderAction) {
+        diagnostics::stage(Stage::Dispatch);
         let result = self.state.dispatch_action(action);
 
         if result.quit_requested {
@@ -41,11 +47,18 @@ impl PadCommanderApp {
 
 impl eframe::App for PadCommanderApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        diagnostics::heartbeat();
+        diagnostics::stage(Stage::Tasks);
         let ctx = ui.ctx().clone();
+        let focused = ctx.input(|i| i.focused);
+        if self.last_focus.replace(focused) != Some(focused) {
+            diagnostics::record(Event::Focus(focused));
+        }
         apply_ui_scale(&ctx, self.state.settings.ui_scale);
         configure_visuals(&ctx, &self.state.settings);
         self.state.poll_tasks();
 
+        diagnostics::stage(Stage::Input);
         let actions = self.input_manager.collect_actions(
             &ctx,
             input::InputContext {
@@ -65,6 +78,7 @@ impl eframe::App for PadCommanderApp {
             self.handle_action(&ctx, action);
         }
 
+        diagnostics::stage(Stage::Render);
         let effective_ct = match self.state.settings.controller_override {
             ControllerOverride::Auto => self.input_manager.controller_type(),
             ControllerOverride::Xbox => ControllerType::Xbox,
@@ -77,6 +91,7 @@ impl eframe::App for PadCommanderApp {
             self.handle_action(&ctx, action);
         }
 
+        diagnostics::stage(Stage::Shell);
         // Drain the final frame of menu input before returning focus to the file list.
         #[cfg(windows)]
         if let Some(menu) = &self.state.shell_menu
@@ -89,6 +104,11 @@ impl eframe::App for PadCommanderApp {
             }
             self.state.status = status;
         }
+        let modal = self.state.diagnostic_modal();
+        if self.last_modal.replace(modal) != Some(modal) {
+            diagnostics::record(Event::Dialog(modal));
+        }
+        diagnostics::stage(Stage::Idle);
         ctx.request_repaint_after(input::GAMEPAD_POLL_INTERVAL);
     }
 }

@@ -1,5 +1,6 @@
 use super::menu_session::Gate;
 use crate::action::CommanderAction;
+use crate::diagnostics::{Event, Shell, record};
 use std::{
     cell::Cell,
     path::PathBuf,
@@ -66,12 +67,24 @@ pub struct Session {
 
 impl Session {
     pub fn open(paths: Vec<PathBuf>) -> std::result::Result<Self, String> {
+        record(Event::Shell {
+            step: Shell::Requested,
+            code: 0,
+        });
         // Called on the eframe thread before handing the selection to a fresh STA.
         let main = unsafe { GetActiveWindow() };
         if main.is_invalid() || unsafe { GetForegroundWindow() } != main {
+            record(Event::Shell {
+                step: Shell::LostFocus,
+                code: 0,
+            });
             return Err("请先激活文件窗口".into());
         }
         if BUSY.swap(true, Ordering::AcqRel) {
+            record(Event::Shell {
+                step: Shell::Busy,
+                code: 0,
+            });
             return Err("上次 Windows 菜单扩展仍在处理中".into());
         }
         let worker = Worker;
@@ -89,13 +102,26 @@ impl Session {
             .name("shell-menu".into())
             .spawn(move || {
                 let _worker = worker;
-                let _ = tx.send(show(&paths, &shared));
+                let result = show(&paths, &shared);
+                let (step, code) = match &result {
+                    Ok(true) => (Shell::Complete, 0),
+                    Ok(false) => (Shell::Dismissed, 0),
+                    Err(e) => (Shell::Failed, e.code().0),
+                };
+                record(Event::Shell { step, code });
+                let _ = tx.send(result);
             })
             .map_err(|e| format!("无法启动 Windows 菜单：{e}"))?;
         Ok(session)
     }
 
     pub fn route(&self, action: &CommanderAction) {
+        if matches!(action, CommanderAction::Cancel | CommanderAction::GoBack) {
+            record(Event::Shell {
+                step: Shell::Cancel,
+                code: 0,
+            });
+        }
         self.shared.gate().route(action, Instant::now());
     }
 
@@ -151,6 +177,10 @@ unsafe extern "system" fn menu_proc(
                 return LRESULT(0);
             }
             WM_ACTIVATE if wp.0 & 0xffff == 0 => {
+                record(Event::Shell {
+                    step: Shell::LostFocus,
+                    code: 0,
+                });
                 shared.gate().close();
                 let _ = EndMenu();
             }
@@ -171,6 +201,12 @@ unsafe extern "system" fn menu_proc(
                 return LRESULT(0);
             }
             WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => {
+                if msg == WM_INITMENUPOPUP {
+                    record(Event::Shell {
+                        step: Shell::Submenu,
+                        code: 0,
+                    });
+                }
                 let nested = handler.in_extension.replace(true);
                 let mut result = LRESULT(0);
                 let handled = if let Some(menu) = &handler.menu3 {
@@ -226,6 +262,10 @@ impl Drop for MenuResources {
 
 fn show(paths: &[PathBuf], shared: &Arc<Shared>) -> Result<bool> {
     unsafe {
+        record(Event::Shell {
+            step: Shell::Loading,
+            code: 0,
+        });
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let mut resources = MenuResources::default();
         for path in paths {
@@ -248,6 +288,10 @@ fn show(paths: &[PathBuf], shared: &Arc<Shared>) -> Result<bool> {
         if count == 0 || GetMenuItemCount(Some(resources.popup)) <= 0 {
             return Err(Error::new(E_FAIL, "没有可用菜单项"));
         }
+        record(Event::Shell {
+            step: Shell::Ready,
+            code: 0,
+        });
         let main = HWND(shared.main as _);
         let mut rect = RECT::default();
         GetWindowRect(main, &mut rect)?;
@@ -290,12 +334,20 @@ fn show(paths: &[PathBuf], shared: &Arc<Shared>) -> Result<bool> {
         }
         shared.owner.store(owner.0 as usize, Ordering::Release);
         let _ = ShowWindow(owner, SW_SHOWNOACTIVATE);
+        record(Event::Shell {
+            step: Shell::Foreground,
+            code: 0,
+        });
         if !SetForegroundWindow(owner).as_bool() || GetForegroundWindow() != owner {
             return Err(Error::new(E_FAIL, "菜单未能获得焦点"));
         }
         if shared.gate().status(Instant::now(), true).is_some() {
             return Ok(false);
         }
+        record(Event::Shell {
+            step: Shell::Tracking,
+            code: 0,
+        });
         let id = TrackPopupMenu(
             resources.popup,
             TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_CENTERALIGN | TPM_VCENTERALIGN,
@@ -321,6 +373,10 @@ fn show(paths: &[PathBuf], shared: &Arc<Shared>) -> Result<bool> {
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
+        record(Event::Shell {
+            step: Shell::Invoke,
+            code: 0,
+        });
         menu.InvokeCommand(&invoke)?;
         Ok(true)
     }
